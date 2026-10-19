@@ -86,6 +86,10 @@
         </form>
       </section>
 
+      <div class="secao-navegacao">
+        <a href="/pages/pagamentos_favoritos.html" class="botao-navegacao">★ Ver Favoritos ▸</a>
+      </div>
+
       <div class="linha-cards-painel">
         <div class="cartao card-painel">
           <span class="contagem-numero" id="cardAEmpenhar">0</span>
@@ -272,6 +276,9 @@
             : "";
           return `
         <tr class="linha-produto linha-pagamento" data-chave="${escaparHtml(chave)}" title="Clique para ver os itens">
+          <td class="celula-favorito">
+            <button type="button" class="botao-favorito${p.favorito ? " favorito-ativo" : ""}" data-pedidodestaque="${escaparHtml(p.pedidodestaque)}" title="${p.favorito ? "Remover dos favoritos" : "Adicionar aos favoritos"}">★</button>
+          </td>
           <td>${escaparHtml(p.data_destaque_br)}</td>
           <td>${escaparHtml(p.pedidodestaque)}</td>
           <td>${escaparHtml(p.tipo_contrato)}</td>
@@ -302,6 +309,7 @@
           <table class="tabela-dados">
             <thead>
               <tr>
+                <th></th>
                 <th>Data Destaque</th>
                 <th>Nº Ordem de Compra</th>
                 <th>Tipo (Contrato)</th>
@@ -328,6 +336,31 @@
             <tbody>${linhas}</tbody>
           </table>
         </div>`;
+
+      container.querySelectorAll(".botao-favorito").forEach((botao) => {
+        botao.addEventListener("click", async (ev) => {
+          const pedidodestaque = ev.currentTarget.dataset.pedidodestaque;
+          botao.disabled = true;
+          try {
+            const resp = await fetch("/api/pagamentos_favoritos", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ pedidodestaque }),
+            });
+            const dado = await resp.json();
+            if (!dado.ok) {
+              alert(dado.msg || "Erro ao favoritar");
+              return;
+            }
+            botao.classList.toggle("favorito-ativo", dado.favorito);
+            botao.title = dado.favorito ? "Remover dos favoritos" : "Adicionar aos favoritos";
+          } catch (e) {
+            alert("Sem sinal de fumaça com o servidor");
+          } finally {
+            botao.disabled = false;
+          }
+        });
+      });
 
       container.querySelectorAll("tr.linha-pagamento").forEach((linha) => {
         const processo = processosPorChave[linha.dataset.chave];

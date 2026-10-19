@@ -92,11 +92,14 @@ PAGES = [
     "consumo.html",
     "estoque_critico.html",
     "processos_aquisicao.html",
+    "processos_aquisicao_favoritos.html",
     "planejamento_aquisicao.html",
     "painel_pedidos.html",
     "pagamentos.html",
+    "pagamentos_favoritos.html",
     "atas_contratos.html",
     "atas_contratos_vencidos.html",
+    "atas_favoritas.html",
     "cadastro.html",
     "configuracao_banco.html",
 ]
@@ -4842,12 +4845,16 @@ def api_pagamentos():
     condicoes, params = _filtros_pagamentos(request.args)
     situacao = request.args.get("situacao")
 
+    usuario_logado = _usuario_sessao()
     filtro = f"WHERE {' AND '.join(condicoes)}" if condicoes else ""
     filtro_lista = filtro
     params_lista = list(params)
     if situacao in SITUACOES_PAGAMENTO:
         filtro_lista = f"{filtro} {'AND' if filtro else 'WHERE'} ({SQL_SITUACAO_PAGAMENTO}) = %s"
         params_lista.append(situacao)
+    if request.args.get("favoritos") == "1":
+        filtro_lista += f" {'AND' if filtro_lista else 'WHERE'} EXISTS (SELECT 1 FROM sist_logistica.pagamentofavorito pf WHERE pf.pedidodestaque = d.pedidodestaque AND pf.identificacao = %s)"
+        params_lista.append(usuario_logado)
 
     try:
         _garantir_tabelas_pagamento()
@@ -4873,11 +4880,15 @@ def api_pagamentos():
                 to_char(x.data_envio_empenho, 'DD/MM/YYYY') AS data_envio_empenho_br,
                 to_char(x.atualizado_em, 'DD/MM/YYYY HH24:MI') AS atualizado_em_br,
                 to_char(x.data_utilizacao, 'DD/MM/YYYY') AS data_utilizacao_br,
-                to_char(x.data_utilizacao, 'YYYY-MM-DD') AS data_utilizacao_iso
+                to_char(x.data_utilizacao, 'YYYY-MM-DD') AS data_utilizacao_iso,
+                EXISTS (
+                    SELECT 1 FROM sist_logistica.pagamentofavorito pf
+                    WHERE pf.pedidodestaque = x.pedidodestaque AND pf.identificacao = %s
+                ) AS favorito
             FROM ({SQL_BASE_PAGAMENTOS} {filtro_lista}) x
             ORDER BY x.data_destaque DESC, x.pedidodestaque DESC
             LIMIT %s OFFSET %s
-        """, [DATA_INICIO_PAGAMENTOS] + params_lista + [tamanho_pagina, (pagina - 1) * tamanho_pagina])
+        """, [usuario_logado, DATA_INICIO_PAGAMENTOS] + params_lista + [tamanho_pagina, (pagina - 1) * tamanho_pagina])
     except Exception as erro:
         return jsonify({"erro": str(erro)}), 500
 
@@ -4892,6 +4903,34 @@ def api_pagamentos():
         "cards": cards,
         "data_inicio_lista": DATA_INICIO_PAGAMENTOS,
     })
+
+
+@app.route("/api/pagamentos_favoritos", methods=["POST"])
+def api_pagamentos_favoritos_toggle():
+    # favorita/desfavorita uma ordem de compra (pedidodestaque) pro usuario da sessao - cada
+    # usuario tem sua propria lista
+    dados = request.get_json(force=True)
+    pedidodestaque = dados.get("pedidodestaque")
+    if not pedidodestaque:
+        return jsonify({"ok": False, "msg": "Informe a ordem de compra"}), 400
+
+    identificacao = _usuario_sessao()
+    try:
+        removido = run_query("""
+            DELETE FROM sist_logistica.pagamentofavorito
+            WHERE identificacao = %s AND pedidodestaque = %s
+            RETURNING pagamentofavorito
+        """, [identificacao, pedidodestaque])
+        if removido:
+            return jsonify({"ok": True, "favorito": False})
+
+        run_query("""
+            INSERT INTO sist_logistica.pagamentofavorito (identificacao, pedidodestaque)
+            VALUES (%s, %s)
+        """, [identificacao, pedidodestaque])
+        return jsonify({"ok": True, "favorito": True})
+    except Exception as erro:
+        return jsonify({"ok": False, "msg": str(erro)}), 500
 
 
 @app.route("/api/pagamentos/<int:pedidodestaque>/itens")
@@ -5292,6 +5331,8 @@ def api_atas_contratos():
     intervalo_fim_ate = request.args.get("intervalo_fim_ate")
     situacao = request.args.get("situacao")  # "validos" ou "vencidos"
     tipo = request.args.get("tipo")  # "ata" (atapreco = 'S') ou "contrato" (atapreco = 'N')
+    somente_favoritos = request.args.get("favoritos") == "1"
+    usuario_logado = _usuario_sessao()
     try:
         pagina = max(int(request.args.get("pagina", 1)), 1)
     except ValueError:
@@ -5400,6 +5441,14 @@ def api_atas_contratos():
         condicoes.append("tp.atapreco = 'S'")
     elif tipo == "contrato":
         condicoes.append("tp.atapreco = 'N'")
+    if somente_favoritos:
+        condicoes.append("""
+            EXISTS (
+                SELECT 1 FROM sist_logistica.atacontratofavorito acf
+                WHERE acf.numeroidentificacao = pc.numeroidentificacao AND acf.identificacao = %s
+            )
+        """)
+        params.append(usuario_logado)
 
     where = f"WHERE {' AND '.join(condicoes)}"
 
@@ -5495,12 +5544,16 @@ def api_atas_contratos():
                     WHEN vig.valor_total > 0
                     THEN ROUND(((vig.valor_total - COALESCE(vig.saldo_utilizado, 0)) / vig.valor_total) * 100, 2)
                     ELSE 0
-                END AS percentual_remanescente
+                END AS percentual_remanescente,
+                EXISTS (
+                    SELECT 1 FROM sist_logistica.atacontratofavorito acf
+                    WHERE acf.numeroidentificacao = pc.numeroidentificacao AND acf.identificacao = %s
+                ) AS favorito
             {base_from}
             ORDER BY {ordenacao}
             LIMIT %s OFFSET %s
         """
-        dados = run_query(sql_dados, params + [tamanho_pagina, offset])
+        dados = run_query(sql_dados, [usuario_logado] + params + [tamanho_pagina, offset])
         return jsonify(
             {
                 "dados": dados,
@@ -5511,6 +5564,35 @@ def api_atas_contratos():
         )
     except Exception as erro:
         return jsonify({"erro": str(erro)}), 500
+
+
+@app.route("/api/atas_contratos_favoritos", methods=["POST"])
+def api_atas_contratos_favoritos_toggle():
+    # favorita/desfavorita uma ata/contrato (familia inteira, por numeroidentificacao) pro usuario
+    # da sessao - cada usuario tem sua propria lista, por isso sempre filtra por identificacao
+    # junto. se ja tava favoritado, remove (desfavorita); senao, insere (favorita)
+    dados = request.get_json(force=True)
+    numeroidentificacao = dados.get("numeroidentificacao")
+    if not numeroidentificacao:
+        return jsonify({"ok": False, "msg": "Informe a ata/contrato"}), 400
+
+    identificacao = _usuario_sessao()
+    try:
+        removido = run_query("""
+            DELETE FROM sist_logistica.atacontratofavorito
+            WHERE identificacao = %s AND numeroidentificacao = %s
+            RETURNING atacontratofavorito
+        """, [identificacao, numeroidentificacao])
+        if removido:
+            return jsonify({"ok": True, "favorito": False})
+
+        run_query("""
+            INSERT INTO sist_logistica.atacontratofavorito (identificacao, numeroidentificacao)
+            VALUES (%s, %s)
+        """, [identificacao, numeroidentificacao])
+        return jsonify({"ok": True, "favorito": True})
+    except Exception as erro:
+        return jsonify({"ok": False, "msg": str(erro)}), 500
 
 
 @app.route("/api/atas_contratos_aditivos")
@@ -6429,6 +6511,21 @@ def api_processos_sesa():
     except ValueError:
         pagina = 1
     base_from, params = _filtros_processos_sesa(request.args)
+    usuario_logado = _usuario_sessao()
+
+    # favorito eh por processo (bool_or do EXISTS, unico jeito de referenciar coluna nao agrupada
+    # dentro de uma agregacao) - favoritos=1 filtra via HAVING (so da pra aplicar depois de agrupar)
+    sql_favorito_exists = """
+        EXISTS (
+            SELECT 1 FROM sist_logistica.processofavorito pf
+            WHERE pf.processo = COALESCE(p.processo, '') AND pf.identificacao = %s
+        )
+    """
+    having_favoritos = ""
+    params_having = []
+    if request.args.get("favoritos") == "1":
+        having_favoritos = f"HAVING bool_or({sql_favorito_exists})"
+        params_having = [usuario_logado]
 
     tamanho_pagina = 10
     offset = (pagina - 1) * tamanho_pagina
@@ -6436,8 +6533,13 @@ def api_processos_sesa():
 
     try:
         contagem = _consultar_processos_sesa(f"""
-            SELECT count(DISTINCT COALESCE(p.processo, '')) AS total, count(*) AS total_itens {base_from}
-        """, params)
+            SELECT count(*) AS total, COALESCE(sum(qtd_itens), 0) AS total_itens FROM (
+                SELECT count(*) AS qtd_itens
+                {base_from}
+                GROUP BY COALESCE(p.processo, '')
+                {having_favoritos}
+            ) agrupado
+        """, params + params_having)
         if contagem is None:
             return jsonify(vazio)
         dados = run_query(f"""
@@ -6453,16 +6555,45 @@ def api_processos_sesa():
                 to_char(min(p.data_abertura), 'DD/MM/YYYY') AS data_abertura,
                 to_char(max(p.data_atualizacao), 'DD/MM/YYYY') AS data_atualizacao,
                 count(*) AS itens,
-                max(p.processohospitalmanual) AS processohospitalmanual
+                max(p.processohospitalmanual) AS processohospitalmanual,
+                bool_or({sql_favorito_exists}) AS favorito
             {base_from}
             GROUP BY COALESCE(p.processo, '')
+            {having_favoritos}
             ORDER BY max(p.data_atualizacao) DESC NULLS LAST, COALESCE(p.processo, '')
             LIMIT %s OFFSET %s
-        """, params + [tamanho_pagina, offset])
+        """, [usuario_logado] + params + params_having + [tamanho_pagina, offset])
     except Exception as erro:
         return jsonify({"erro": str(erro)}), 500
 
     return jsonify({**vazio, "dados": dados, "total": contagem[0]["total"], "total_itens": contagem[0]["total_itens"]})
+
+
+@app.route("/api/processos_sesa_favoritos", methods=["POST"])
+def api_processos_sesa_favoritos_toggle():
+    # favorita/desfavorita um processo pro usuario da sessao - cada usuario tem sua propria lista
+    dados = request.get_json(force=True)
+    processo = dados.get("processo")
+    if processo is None:
+        return jsonify({"ok": False, "msg": "Informe o processo"}), 400
+
+    identificacao = _usuario_sessao()
+    try:
+        removido = run_query("""
+            DELETE FROM sist_logistica.processofavorito
+            WHERE identificacao = %s AND processo = %s
+            RETURNING processofavorito
+        """, [identificacao, processo])
+        if removido:
+            return jsonify({"ok": True, "favorito": False})
+
+        run_query("""
+            INSERT INTO sist_logistica.processofavorito (identificacao, processo)
+            VALUES (%s, %s)
+        """, [identificacao, processo])
+        return jsonify({"ok": True, "favorito": True})
+    except Exception as erro:
+        return jsonify({"ok": False, "msg": str(erro)}), 500
 
 
 def _chave_numero_item(item):

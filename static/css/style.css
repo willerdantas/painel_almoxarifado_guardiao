@@ -1091,6 +1091,36 @@ table.tabela-dados th {
   color: #f2c94c;
 }
 
+/* favoritar ata/contrato (atas_contratos.html/atas_contratos_vencidos.html) - estrela cinza
+   vazia, vira amarela preenchida quando favoritado */
+.celula-favorito {
+  text-align: center;
+  width: 36px;
+}
+
+.botao-favorito {
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: 18px;
+  line-height: 1;
+  color: #c7ccd1;
+  cursor: pointer;
+}
+
+.botao-favorito:hover {
+  color: #9fa6ad;
+}
+
+.botao-favorito.favorito-ativo {
+  color: #f2c94c;
+}
+
+.botao-favorito:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
 table.tabela-dados td {
   padding: 9px 12px;
   border-bottom: 1px solid var(--cinza-borda);

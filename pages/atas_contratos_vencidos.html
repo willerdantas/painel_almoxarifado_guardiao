@@ -100,6 +100,7 @@
 
       <div class="secao-navegacao">
         <a href="/pages/atas_contratos.html" class="botao-navegacao">◂ Ver Atas e Contratos Válidos</a>
+        <a href="/pages/atas_favoritas.html" class="botao-navegacao">★ Ver Favoritos ▸</a>
       </div>
 
       <section class="cartao secao-pedidos">
@@ -216,12 +217,15 @@
         return;
       }
 
-      const NUMERO_COLUNAS = 9;
+      const NUMERO_COLUNAS = 10;
 
       const linhas = dados
         .map(
           (linha) => `
         <tr class="linha-contrato" data-pedidocabecalho="${escaparHtml(linha.pedidocabecalho)}" data-identificacao="${escaparHtml(linha.numeroidentificacao)}">
+          <td class="celula-favorito">
+            <button type="button" class="botao-favorito${linha.favorito ? " favorito-ativo" : ""}" data-numeroidentificacao="${escaparHtml(linha.numeroidentificacao)}" title="${linha.favorito ? "Remover dos favoritos" : "Adicionar aos favoritos"}">★</button>
+          </td>
           <td>${formatarCnpj(linha.cnpj)}</td>
           <td>${escaparHtml(linha.fornecedor)}</td>
           <td>${escaparHtml(linha.nome_fantasia)}</td>
@@ -247,6 +251,7 @@
         <table class="tabela-dados">
           <thead>
             <tr>
+              <th></th>
               ${celulaOrdenavel("CNPJ", "cnpj")}
               ${celulaOrdenavel("Fornecedor", "fornecedor")}
               ${celulaOrdenavel("Nome Fantasia", "nome_fantasia")}
@@ -260,6 +265,31 @@
           </thead>
           <tbody>${linhas}</tbody>
         </table>`;
+
+      container.querySelectorAll(".botao-favorito").forEach((botao) => {
+        botao.addEventListener("click", async (ev) => {
+          const numeroidentificacao = ev.currentTarget.dataset.numeroidentificacao;
+          botao.disabled = true;
+          try {
+            const resp = await fetch("/api/atas_contratos_favoritos", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ numeroidentificacao }),
+            });
+            const dado = await resp.json();
+            if (!dado.ok) {
+              alert(dado.msg || "Erro ao favoritar");
+              return;
+            }
+            botao.classList.toggle("favorito-ativo", dado.favorito);
+            botao.title = dado.favorito ? "Remover dos favoritos" : "Adicionar aos favoritos";
+          } catch (e) {
+            alert("Sem sinal de fumaça com o servidor");
+          } finally {
+            botao.disabled = false;
+          }
+        });
+      });
 
       container.querySelectorAll(".botao-ordenar").forEach((botao) => {
         botao.addEventListener("click", () => {

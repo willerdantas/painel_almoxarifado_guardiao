@@ -58,6 +58,10 @@
         <div class="grupo-botoes-grupo" id="botoesGrupoAquisicao"></div>
       </section>
 
+      <div class="secao-navegacao">
+        <a href="/pages/processos_aquisicao_favoritos.html" class="botao-navegacao">★ Ver Favoritos ▸</a>
+      </div>
+
       <section class="cartao secao-pedidos">
         <div class="secao-cabecalho">
           <h2>Processos SESA</h2>
@@ -337,6 +341,9 @@
         .map(
           (processo) => `
         <tr class="linha-produto linha-processo" data-processo="${escaparHtml(processo.processo)}" data-manual="${escaparHtml(processo.processohospitalmanual)}">
+          <td class="celula-favorito">
+            <button type="button" class="botao-favorito${processo.favorito ? " favorito-ativo" : ""}" data-processo="${escaparHtml(processo.processo)}" title="${processo.favorito ? "Remover dos favoritos" : "Adicionar aos favoritos"}">★</button>
+          </td>
           <td>${escaparHtml(processo.processo) || "(sem processo)"}</td>
           <td>${escaparHtml(processo.grupo)}</td>
           <td>${escaparHtml(processo.tipo_aquisicao)}</td>
@@ -358,6 +365,7 @@
           <table class="tabela-dados">
             <thead>
               <tr>
+                <th></th>
                 <th>Processo</th>
                 <th>Grupo</th>
                 <th>Tipo</th>
@@ -375,6 +383,32 @@
             <tbody>${linhas}</tbody>
           </table>
         </div>`;
+
+      container.querySelectorAll(".botao-favorito").forEach((botao) => {
+        botao.addEventListener("click", async (ev) => {
+          ev.stopPropagation();
+          const processo = ev.currentTarget.dataset.processo;
+          botao.disabled = true;
+          try {
+            const resp = await fetch("/api/processos_sesa_favoritos", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ processo }),
+            });
+            const dado = await resp.json();
+            if (!dado.ok) {
+              alert(dado.msg || "Erro ao favoritar");
+              return;
+            }
+            botao.classList.toggle("favorito-ativo", dado.favorito);
+            botao.title = dado.favorito ? "Remover dos favoritos" : "Adicionar aos favoritos";
+          } catch (e) {
+            alert("Sem sinal de fumaça com o servidor");
+          } finally {
+            botao.disabled = false;
+          }
+        });
+      });
 
       container.querySelectorAll(".linha-processo").forEach((linha) => {
         linha.addEventListener("click", () => alternarItensProcesso(linha, lista));
