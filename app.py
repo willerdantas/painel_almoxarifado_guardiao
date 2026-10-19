@@ -4215,10 +4215,25 @@ def api_estoque_abastecimento():
             CASE
                 WHEN ea.estoqueminimo > 0 THEN ROUND(ea.quantidade / (ea.estoqueminimo / 30), 1)
                 ELSE NULL
-            END AS autonomia_dias
+            END AS autonomia_dias,
+            ROUND(consumo.total_6_meses / 6.0, 2) AS consumo_medio
         FROM public.estoquearmazem ea
         JOIN public.armazem arm ON arm.armazem = ea.armazem
         LEFT JOIN public.pessoa pes ON pes.pessoa = arm.pessoa
+        -- consumo medio = media movel de 6 meses: soma de tudo que saiu desse produto, nesse
+        -- armazem, nos ultimos 6 meses, dividido por 6 (sempre /6, nao pelos meses que de fato
+        -- tiveram saida - mes sem consumo conta como zero, puxando a media pra baixo de proposito)
+        LEFT JOIN LATERAL (
+            SELECT COALESCE(SUM(si.quantidade), 0) AS total_6_meses
+            FROM public.saidaitem si
+            JOIN public.saidacabecalho sc ON sc.saidacabecalho = si.saidacabecalho
+            JOIN public.estoque e2 ON e2.estoque = si.estoque
+            JOIN public.lote lt2 ON lt2.lote = e2.lote
+            WHERE lt2.produto = ea.produto
+            AND sc.armazem = arm.armazem
+            AND sc.status <> 'E'
+            AND sc.data >= CURRENT_DATE - INTERVAL '6 months'
+        ) consumo ON TRUE
         WHERE ea.produto = %s AND arm.tipoarmazem = 'C' {filtro_armazem}
         -- so armazem com estoque atual (ea.quantidade > 0) ou que ja teve alguma movimentacao
         -- (linha em estoque, mesmo zerada hoje - so existe se algum dia entrou lote ali) -
@@ -4277,6 +4292,7 @@ def api_estoque_abastecimento():
                 "estoque_seguranca": 0,
                 "ponto_ressuprimento": 0,
                 "autonomia_dias": None,
+                "consumo_medio": None,
                 "saldo_ata": saldo_ata,
                 "saldo_contrato": saldo_contrato,
                 "minimo_ok": True,
