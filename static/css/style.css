@@ -467,6 +467,16 @@ body {
   align-items: end;
 }
 
+/* variante pra quando algum campo tem texto de altura variavel (ex.: produto/descricao com
+   quebra de linha) - sem isso align-items:end empurra os demais campos pro fundo do mais alto */
+.grade-filtros-topo {
+  align-items: start;
+}
+
+.grade-filtros-topo .campo-acao {
+  align-self: end;
+}
+
 .campo-filtro {
   display: flex;
   flex-direction: column;
@@ -704,6 +714,28 @@ body {
   margin-bottom: 16px;
   background: var(--cinza-claro);
   border-radius: 8px;
+}
+
+.bloco-item-lote {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  background: var(--cinza-claro);
+  border-radius: 8px;
+  border-top: 1px dashed #c7ccd1;
+}
+
+.texto-campo {
+  margin: 0;
+  padding: 8px 0;
+  font-size: 13px;
+  color: var(--azul-escuro);
+}
+
+.texto-campo-quebra {
+  white-space: normal;
+  word-break: break-word;
 }
 
 .opcao-checkbox {

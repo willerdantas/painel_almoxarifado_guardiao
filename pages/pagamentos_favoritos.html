@@ -352,6 +352,7 @@
             <td>${formatarQuantidade(i.quantidade_contratada)}</td>
             <td>${formatarQuantidade(i.quantidade_entregue)}</td>
             <td>${formatarQuantidade(i.saldo_contrato)}</td>
+            <td>${escaparHtml(i.lote)}${i.lote_validade ? ` <span class="numero-original">(val. ${escaparHtml(i.lote_validade)})</span>` : ""}</td>
           </tr>`).join("");
         tr.innerHTML = `
           <td colspan="${colunas}">
@@ -369,9 +370,10 @@
                   <th>Qtde. Contratada</th>
                   <th>Qtde. Entregue</th>
                   <th>Saldo no Contrato</th>
+                  <th>Lote</th>
                 </tr>
               </thead>
-              <tbody>${linhas || '<tr><td colspan="11">Nenhum item encontrado.</td></tr>'}</tbody>
+              <tbody>${linhas || '<tr><td colspan="12">Nenhum item encontrado.</td></tr>'}</tbody>
             </table>
           </td>`;
       } catch (erro) {

@@ -4619,7 +4619,7 @@ def api_painel_chamados():
 # ---------------------------------------------------------------------------------------------
 
 # destaques anteriores a essa data ficam fora da lista e dos cards (historico do Guardiao desde 2015)
-DATA_INICIO_PAGAMENTOS = "2026-01-01"
+DATA_INICIO_PAGAMENTOS = "2025-01-01"
 
 TIPOS_AQUISICAO_PAGAMENTO = ["Consignado", "Compra"]
 AREAS_VINCULADAS = ["Centro Cirúrgico", "Hemodinâmica", "Estomaterapia", "Marcapasso", "Assistência Geral"]
@@ -4715,6 +4715,8 @@ def _garantir_tabelas_pagamento():
     for coluna, tipo in (("isn_paciente", "NUMERIC"), ("num_prontuario", "TEXT"),
                          ("data_utilizacao", "DATE"), ("isn_internacao", "NUMERIC")):
         run_query(f"ALTER TABLE sist_logistica.processopagamento ADD COLUMN IF NOT EXISTS {coluna} {tipo}")
+    # tabela criada antes do lote do item existir
+    run_query("ALTER TABLE sist_logistica.processopagamento ADD COLUMN IF NOT EXISTS lote NUMERIC")
     _seed_listas_pagamento()
     _tabelas_pagamento_prontas = True
 
@@ -4936,24 +4938,31 @@ def api_pagamentos_favoritos_toggle():
 @app.route("/api/pagamentos/<int:pedidodestaque>/itens")
 def api_itens_pagamento(pedidodestaque):
     # clique na ordem de compra: o produto destacado com o item do contrato (pedidoitem) - quanto foi
-    # contratado, entregue e o saldo
+    # contratado, entregue e o saldo, mais o lote gravado na Utilizacao (se houver)
     return _consulta_generica("""
         SELECT
             pd.pedidodestaque,
             pi.item AS numero_item,
+            pd.produto,
             p.codigoreferencia AS cod_seplag,
             p.nome AS nome_produto,
+            p.descricao,
             up.sigla AS apresentacao,
             pd.quantidade AS quantidade_destaque,
             pd.valorunitario AS valor_unitario,
             COALESCE(pd.valortotal, pd.quantidade * pd.valorunitario) AS valor_total,
             pi.quantidade AS quantidade_contratada,
             COALESCE(pi.quantidadeentregue, 0) AS quantidade_entregue,
-            pi.quantidade - COALESCE(pi.quantidadeentregue, 0) AS saldo_contrato
+            pi.quantidade - COALESCE(pi.quantidadeentregue, 0) AS saldo_contrato,
+            pp.lote AS lote_id,
+            lt.lotefornecedor AS lote,
+            to_char(lt.validade, 'DD/MM/YYYY') AS lote_validade
         FROM public.pedidodestaque pd
         JOIN public.pedidoitem pi ON pi.pedidoitem = pd.pedidoitem
         JOIN public.produto p ON p.produto = pi.produto
         LEFT JOIN public.unidadeproduto up ON up.unidadeproduto = p.unidadeproduto
+        LEFT JOIN sist_logistica.processopagamento pp ON pp.pedidodestaque = pd.pedidodestaque
+        LEFT JOIN public.lote lt ON lt.lote = pp.lote
         WHERE pd.pedidodestaque = %s
     """, [pedidodestaque])
 
@@ -5046,6 +5055,37 @@ def api_utilizacao_pagamento(pedidodestaque):
                 _update = now()
         """, [pedidodestaque, isn_paciente, num_prontuario, data_utilizacao, isn_internacao,
               _usuario_sessao()])
+    except Exception as erro:
+        return jsonify({"ok": False, "msg": str(erro)}), 500
+    return jsonify({"ok": True})
+
+
+@app.route("/api/pagamentos/<int:pedidodestaque>/lote", methods=["PUT"])
+def api_lote_pagamento(pedidodestaque):
+    # grava o lote do item do destaque (ou limpa, com lote vazio) - lote precisa ser do mesmo
+    # produto do destaque, mesmo que o estoque dele esteja zerado
+    dados = request.get_json(force=True)
+    lote = dados.get("lote") or None
+    try:
+        _garantir_tabelas_pagamento()
+        if not _destaque_existe(pedidodestaque):
+            return jsonify({"ok": False, "msg": "Destaque não encontrado"}), 404
+        if lote:
+            confere = run_query("""
+                SELECT 1 FROM public.lote lt
+                JOIN public.pedidodestaque pd ON pd.produto = lt.produto
+                WHERE lt.lote = %s AND pd.pedidodestaque = %s
+            """, [lote, pedidodestaque])
+            if not confere:
+                return jsonify({"ok": False, "msg": "Lote não é desse produto"}), 400
+        run_query("""
+            INSERT INTO sist_logistica.processopagamento (pedidodestaque, lote, usuario)
+            VALUES (%s, %s, %s)
+            ON CONFLICT (pedidodestaque) DO UPDATE SET
+                lote = EXCLUDED.lote,
+                usuario = EXCLUDED.usuario,
+                _update = now()
+        """, [pedidodestaque, lote, _usuario_sessao()])
     except Exception as erro:
         return jsonify({"ok": False, "msg": str(erro)}), 500
     return jsonify({"ok": True})

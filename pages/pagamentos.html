@@ -106,7 +106,7 @@
       </div>
 
       <p class="msg-ajuda-importacao ajuda-pagamentos">
-        Um processo por ordem de compra (pedidodestaque) do Guardião, a partir de 01/01/2026 (clique na ordem para ver o item).
+        Um processo por ordem de compra (pedidodestaque) do Guardião, a partir de 01/01/2025 (clique na ordem para ver o item).
         Fica em <strong>A Empenhar</strong> até ter nº de empenho, passa pra <strong>Empenhado</strong> quando tem,
         e vai pra <strong>Pago</strong> ou <strong>Cancelado</strong> pelos botões.
       </p>
@@ -405,6 +405,7 @@
             <td>${formatarQuantidade(i.quantidade_contratada)}</td>
             <td>${formatarQuantidade(i.quantidade_entregue)}</td>
             <td>${formatarQuantidade(i.saldo_contrato)}</td>
+            <td>${escaparHtml(i.lote)}${i.lote_validade ? ` <span class="numero-original">(val. ${escaparHtml(i.lote_validade)})</span>` : ""}</td>
           </tr>`).join("");
         tr.innerHTML = `
           <td colspan="${colunas}">
@@ -422,9 +423,10 @@
                   <th>Qtde. Contratada</th>
                   <th>Qtde. Entregue</th>
                   <th>Saldo no Contrato</th>
+                  <th>Lote</th>
                 </tr>
               </thead>
-              <tbody>${linhas || '<tr><td colspan="11">Nenhum item encontrado.</td></tr>'}</tbody>
+              <tbody>${linhas || '<tr><td colspan="12">Nenhum item encontrado.</td></tr>'}</tbody>
             </table>
           </td>`;
       } catch (erro) {
@@ -556,6 +558,9 @@
             </div>
             <p class="erro-login"></p>
           </form>
+          <div class="bloco-item-lote">
+            <p class="msg-vazio">Carregando item do destaque...</p>
+          </div>
         </td>`;
       linha.after(tr);
 
@@ -656,6 +661,80 @@
 
       // processo que ja tem utilizacao abre com tudo preenchido
       if (processo.num_prontuario) buscarPaciente(processo.isn_paciente);
+
+      carregarItemLote(tr, processo);
+    }
+
+    // ---- item do destaque (cod seplag, produto, descricao) + lote, gravado junto na mesma tabela ----
+    async function carregarItemLote(tr, processo) {
+      const bloco = tr.querySelector(".bloco-item-lote");
+      try {
+        const resp = await fetch(`/api/pagamentos/${encodeURIComponent(processo.pedidodestaque)}/itens`);
+        const itens = await resp.json();
+        if (itens.erro) throw new Error(itens.erro);
+        const item = itens[0];
+        if (!item) {
+          bloco.innerHTML = '<p class="msg-vazio">Item do destaque não encontrado.</p>';
+          return;
+        }
+        bloco.innerHTML = `
+          <div class="grade-filtros grade-filtros-topo">
+            <div class="campo-filtro campo-curto">
+              <label>Cód. Seplag</label>
+              <p class="texto-campo">${escaparHtml(item.cod_seplag)}</p>
+            </div>
+            <div class="campo-filtro campo-largo">
+              <label>Produto</label>
+              <p class="texto-campo texto-campo-quebra">${escaparHtml(item.nome_produto)}</p>
+            </div>
+            <div class="campo-filtro campo-largo">
+              <label>Descrição</label>
+              <p class="texto-campo texto-campo-quebra">${escaparHtml(item.descricao)}</p>
+            </div>
+            <div class="campo-filtro campo-curto">
+              <label>Lote</label>
+              <select name="lote"><option value="">Buscando lotes...</option></select>
+            </div>
+            <div class="campo-filtro campo-acao">
+              <button type="button" class="botao-resetar botao-salvar-lote">Salvar lote</button>
+            </div>
+          </div>
+          <p class="erro-login erro-lote"></p>`;
+
+        const selectLote = bloco.querySelector("select[name=lote]");
+        const erroLote = bloco.querySelector(".erro-lote");
+
+        try {
+          const respLotes = await fetch(`/api/produtos_lotes?produto=${encodeURIComponent(item.produto)}`);
+          const lotes = await respLotes.json();
+          selectLote.innerHTML = '<option value="">Sem lote</option>' + (Array.isArray(lotes) ? lotes : [])
+            .map((l) => `<option value="${escaparHtml(l.lote_id)}" ${String(l.lote_id) === String(item.lote_id ?? "") ? "selected" : ""}>${escaparHtml(l.lote)}${l.validade ? ` — validade ${escaparHtml(l.validade)}` : ""}${l.nome_fantasia || l.fornecedor ? ` — ${escaparHtml(l.nome_fantasia || l.fornecedor)}` : ""}</option>`)
+            .join("");
+        } catch (e) {
+          selectLote.innerHTML = '<option value="">Erro ao buscar lotes</option>';
+        }
+
+        bloco.querySelector(".botao-salvar-lote").addEventListener("click", async () => {
+          erroLote.textContent = "";
+          try {
+            const respSalvar = await fetch(`/api/pagamentos/${encodeURIComponent(processo.pedidodestaque)}/lote`, {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ lote: selectLote.value || null }),
+            });
+            const dado = await respSalvar.json();
+            if (!dado.ok) {
+              erroLote.textContent = dado.msg || "Não foi possível salvar o lote";
+              return;
+            }
+            erroLote.textContent = "Lote salvo.";
+          } catch (e) {
+            erroLote.textContent = "Sem sinal de fumaça com o servidor";
+          }
+        });
+      } catch (erro) {
+        bloco.innerHTML = `<p class="msg-vazio">Erro ao carregar item do destaque: ${escaparHtml(String(erro))}</p>`;
+      }
     }
 
     async function mudarSituacao(processo, acao) {
