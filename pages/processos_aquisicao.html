@@ -47,6 +47,18 @@
             </select>
           </div>
 
+          <div class="campo-filtro campo-curto">
+            <label for="filtroEtapa">Etapa</label>
+            <select id="filtroEtapa">
+              <option value="">Todas</option>
+            </select>
+          </div>
+
+          <div class="campo-filtro campo-curto">
+            <label for="filtroPregao">Pregão</label>
+            <input type="text" id="filtroPregao" placeholder="Ex.: 20260404" />
+          </div>
+
           <div class="campo-filtro campo-acao">
             <div class="grupo-botoes-filtro">
               <button type="submit" class="botao-filtrar">Filtrar</button>
@@ -227,11 +239,15 @@
       const processo = document.getElementById("filtroNumeroProcesso").value.trim();
       const codSeplag = document.getElementById("filtroCodSeplag").value.trim();
       const status = document.getElementById("filtroStatus").value;
+      const etapa = document.getElementById("filtroEtapa").value.trim();
+      const pregao = document.getElementById("filtroPregao").value.trim();
       const descricao = document.getElementById("filtroDescricao").value.trim();
 
       if (processo) params.set("processo", processo);
       if (codSeplag) params.set("cod_seplag", codSeplag);
       if (status) params.set("status", status);
+      if (etapa) params.set("etapa", etapa);
+      if (pregao) params.set("pregao", pregao);
       if (descricao) params.set("descricao", descricao);
       if (grupoSelecionado) params.set("grupo", grupoSelecionado);
       return params;
@@ -278,6 +294,22 @@
         select.value = lista.includes(atual) ? atual : "";
       } catch (e) {
         // sem servidor fica so o "Todos"
+      }
+    }
+
+    // etapas que existem nos itens (CODIFICAÇÃO, ELABORAÇÃO DE ETP...)
+    async function iniciarFiltroEtapa() {
+      try {
+        const resp = await fetch("/api/processos_sesa/etapas");
+        const lista = await resp.json();
+        const select = document.getElementById("filtroEtapa");
+        const atual = select.value;
+        select.innerHTML = '<option value="">Todas</option>' + lista
+          .map((e) => `<option value="${escaparHtml(e)}">${escaparHtml(e)}</option>`)
+          .join("");
+        select.value = lista.includes(atual) ? atual : "";
+      } catch (e) {
+        // sem servidor fica so o "Todas"
       }
     }
 
@@ -348,7 +380,6 @@
           <td>${escaparHtml(processo.grupo)}</td>
           <td>${escaparHtml(processo.tipo_aquisicao)}</td>
           <td>${escaparHtml(processo.status)}</td>
-          <td class="celula-quebra">${escaparHtml(processo.etapa)}</td>
           <td>${escaparHtml(processo.pregao)}</td>
           <td>${escaparHtml(processo.ata)}</td>
           <td>${escaparHtml(processo.vigencia)}</td>
@@ -370,7 +401,6 @@
                 <th>Grupo</th>
                 <th>Tipo</th>
                 <th>Status</th>
-                <th>Etapa</th>
                 <th>Pregão</th>
                 <th>Ata</th>
                 <th>Vigência</th>
@@ -437,6 +467,7 @@
           <td>${escaparHtml(item.codigo_srp)}</td>
           <td class="celula-quebra">${escaparHtml(item.descricao)}</td>
           <td class="celula-quebra">${escaparHtml(item.apresentacao)}</td>
+          <td class="celula-quebra">${escaparHtml(item.etapa)}</td>
           ${comSaldos ? `
           <td>${formatarQuantidade(item.total_estoque)}</td>
           <td>${formatarQuantidade(item.saldo_ata)}</td>
@@ -456,6 +487,7 @@
                 <th>Código SRP</th>
                 <th>Descrição</th>
                 <th>Apres.</th>
+                <th>Etapa</th>
                 ${comSaldos ? "<th>Estoque</th><th>Saldo em Atas</th><th>Saldo em Contratos</th>" : ""}
                 <th></th>
               </tr>
@@ -669,7 +701,7 @@
           return;
         }
         fecharFormEdicaoProcesso();
-        await iniciarFiltroStatus();
+        await Promise.all([iniciarFiltroStatus(), iniciarFiltroEtapa()]);
         // processo pode estar nas duas listas (itens em SESA e em Hospital)
         buscarProcessos("sesa", paginaAtual.sesa);
         buscarProcessos("hospital", paginaAtual.hospital);
@@ -845,7 +877,7 @@
         }
         fecharFormProcessoManual();
         processoAberto.hospital = corpo.processo;
-        await iniciarFiltroStatus();
+        await Promise.all([iniciarFiltroStatus(), iniciarFiltroEtapa()]);
         buscarProcessos("hospital", 1);
       } catch (e) {
         erro.textContent = "Sem sinal de fumaça com o servidor";
@@ -1008,7 +1040,7 @@
         }
         fecharImportacaoSesa();
         carregarUltimaImportacaoSesa();
-        await iniciarFiltroStatus();
+        await Promise.all([iniciarFiltroStatus(), iniciarFiltroEtapa()]);
         buscarTudo();
         let texto = `${dado.total_itens.toLocaleString("pt-BR")} itens lidos da planilha:\n`
           + `- ${dado.inseridos.toLocaleString("pt-BR")} novos\n`
@@ -1026,6 +1058,7 @@
 
     iniciarBotoesGrupo();
     iniciarFiltroStatus();
+    iniciarFiltroEtapa();
     carregarUltimaImportacaoSesa();
     carregarPermissoes().then(buscarTudo);
   </script>

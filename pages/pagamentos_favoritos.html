@@ -101,6 +101,15 @@
 
       <section class="cartao secao-pedidos">
         <div class="secao-cabecalho">
+          <h2>Enviado ao Financeiro</h2>
+          <span class="contador-secao" id="contador-enviado_financeiro">0</span>
+        </div>
+        <div id="area-enviado_financeiro"><p class="msg-vazio">Carregando dado, aguenta ai...</p></div>
+        <div class="paginacao" id="paginacao-enviado_financeiro"></div>
+      </section>
+
+      <section class="cartao secao-pedidos">
+        <div class="secao-cabecalho">
           <h2>Empenhado</h2>
           <span class="contador-secao" id="contador-empenhado">0</span>
         </div>
@@ -136,8 +145,14 @@
     protegerPagina();
     iniciarMenu("pagamentos");
 
-    const NOMES_SITUACAO = { a_empenhar: "A empenhar", empenhado: "Empenhado", pago: "Pago", cancelado: "Cancelado" };
-    const SECOES = ["a_empenhar", "empenhado", "pago", "cancelado"];
+    const NOMES_SITUACAO = {
+      a_empenhar: "A empenhar",
+      enviado_financeiro: "Enviado ao financeiro",
+      empenhado: "Empenhado",
+      pago: "Pago",
+      cancelado: "Cancelado",
+    };
+    const SECOES = ["a_empenhar", "enviado_financeiro", "empenhado", "pago", "cancelado"];
     const processosPorChave = {};
     let opcoes = { tipos: [], areas: [] };
 

@@ -1931,6 +1931,10 @@ body.pagina-dashboard .duas-tabelas table.tabela-dados td {
   background: var(--laranja);
 }
 
+.tag-situacao-enviado_financeiro {
+  background: #6a4fa3;
+}
+
 .tag-situacao-empenhado {
   background: var(--azul-claro);
 }

@@ -4640,6 +4640,7 @@ SQL_SITUACAO_PAGAMENTO = """
         WHEN pp.situacao_final = 'P' THEN 'pago'
         WHEN pp.situacao_final = 'C' THEN 'cancelado'
         WHEN COALESCE(TRIM(pp.numero_empenho), '') <> '' THEN 'empenhado'
+        WHEN COALESCE(TRIM(pp.numero_processo), '') <> '' THEN 'enviado_financeiro'
         ELSE 'a_empenhar'
     END
 """
@@ -4834,7 +4835,7 @@ SQL_BASE_PAGAMENTOS = f"""
     LEFT JOIN integra_local.t_paciente pac ON pac.isn_paciente = pp.isn_paciente
 """
 
-SITUACOES_PAGAMENTO = ("a_empenhar", "empenhado", "pago", "cancelado")
+SITUACOES_PAGAMENTO = ("a_empenhar", "enviado_financeiro", "empenhado", "pago", "cancelado")
 
 
 @app.route("/api/pagamentos")
@@ -4865,6 +4866,7 @@ def api_pagamentos():
         cards = None if request.args.get("cards") == "0" else run_query(f"""
             SELECT
                 count(*) FILTER (WHERE situacao = 'a_empenhar') AS a_empenhar,
+                count(*) FILTER (WHERE situacao = 'enviado_financeiro') AS enviado_financeiro,
                 count(*) FILTER (WHERE situacao = 'empenhado') AS empenhado,
                 count(*) FILTER (WHERE situacao = 'pago') AS pago
             FROM ({SQL_BASE_PAGAMENTOS} {filtro}) x
@@ -5091,7 +5093,13 @@ def api_lote_pagamento(pedidodestaque):
     return jsonify({"ok": True})
 
 
-NOMES_SITUACAO_PAGAMENTO = {"a_empenhar": "A Empenhar", "empenhado": "Empenhado", "pago": "Pago", "cancelado": "Cancelado"}
+NOMES_SITUACAO_PAGAMENTO = {
+    "a_empenhar": "A Empenhar",
+    "enviado_financeiro": "Enviado ao Financeiro",
+    "empenhado": "Empenhado",
+    "pago": "Pago",
+    "cancelado": "Cancelado",
+}
 
 # (rotulo, campo da linha) - csv/planilha levam tudo; o pdf (paisagem) leva o subconjunto de
 # COLUNAS_PDF_PAGAMENTO pra caber na pagina
@@ -6488,6 +6496,16 @@ SQL_ITENS_PROCESSOS = f"""
 """
 
 
+def _sem_especiais_sql(coluna):
+    # tira ".", "/" e "-" pra comparar numero de processo/pregao sem depender da formatacao
+    # exata (ex.: "24001.020927/2024-08" bate buscando "240010209272024" ou so parte dele)
+    return f"regexp_replace({coluna}, '[./-]', '', 'g')"
+
+
+def _remover_especiais(texto):
+    return re.sub(r"[./-]", "", texto or "")
+
+
 def _filtros_processos_sesa(args):
     # lista=sesa (padrao) ou hospital - as duas saem da mesma tabela, separadas por SQL_ITEM_EH_HOSPITAL.
     # filtros sao por item: processo aparece se algum item dele bate
@@ -6497,6 +6515,8 @@ def _filtros_processos_sesa(args):
     # cod. seplag do filtro = codigo SRP da planilha (mesmo codigo)
     cod_seplag = args.get("cod_seplag")
     status = args.get("status")
+    etapa = args.get("etapa")
+    pregao = args.get("pregao")
     descricao = args.get("descricao")
 
     condicoes = ["p.eh_hospital = %s"]
@@ -6505,14 +6525,20 @@ def _filtros_processos_sesa(args):
         condicoes.append("g.sigla = %s")
         params.append(grupo)
     if processo:
-        condicoes.append("p.processo ILIKE %s")
-        params.append(f"%{processo}%")
+        condicoes.append(f"{_sem_especiais_sql('p.processo')} ILIKE %s")
+        params.append(f"%{_remover_especiais(processo)}%")
     if cod_seplag:
         condicoes.append("p.codigo_srp ILIKE %s")
         params.append(f"%{cod_seplag}%")
     if status:
         condicoes.append("p.status = %s")
         params.append(status)
+    if etapa:
+        condicoes.append("p.etapa ILIKE %s")
+        params.append(f"%{etapa}%")
+    if pregao:
+        condicoes.append(f"{_sem_especiais_sql('p.pregao')} ILIKE %s")
+        params.append(f"%{_remover_especiais(pregao)}%")
     if descricao:
         condicoes.append("p.descricao ILIKE %s")
         params.append(f"%{descricao}%")
@@ -6588,7 +6614,6 @@ def api_processos_sesa():
                 string_agg(DISTINCT g.nome, ', ') AS grupo,
                 {_campo_item_mais_recente("tipo_aquisicao")} AS tipo_aquisicao,
                 {_campo_item_mais_recente("status")} AS status,
-                {_campo_item_mais_recente("etapa")} AS etapa,
                 {_campo_item_mais_recente("pregao")} AS pregao,
                 {_campo_item_mais_recente("ata")} AS ata,
                 {_campo_item_mais_recente("vigencia")} AS vigencia,
@@ -6649,7 +6674,7 @@ def api_itens_processo_sesa():
     base_from, params = _filtros_processos_sesa(request.args)
     try:
         itens = _consultar_processos_sesa(f"""
-            SELECT p.item_id, p.origem, p.numero_item, p.codigo_srp, p.descricao, p.apresentacao
+            SELECT p.item_id, p.origem, p.numero_item, p.codigo_srp, p.descricao, p.apresentacao, p.etapa
             {base_from} AND COALESCE(p.processo, '') = %s
             ORDER BY p.linha
         """, params + [request.args.get("processo_exato", "")])
@@ -6794,6 +6819,18 @@ def api_status_processos_sesa():
     except psycopg2.Error:
         return jsonify([])
     return jsonify([linha["status"] for linha in linhas])
+
+
+@app.route("/api/processos_sesa/etapas")
+def api_etapas_processos_sesa():
+    try:
+        linhas = _consultar_processos_sesa(f"""
+            SELECT DISTINCT etapa FROM ({SQL_ITENS_PROCESSOS}) p
+            WHERE etapa IS NOT NULL ORDER BY etapa
+        """, None) or []
+    except psycopg2.Error:
+        return jsonify([])
+    return jsonify([linha["etapa"] for linha in linhas])
 
 
 @app.route("/api/processos_sesa/mover", methods=["POST"])

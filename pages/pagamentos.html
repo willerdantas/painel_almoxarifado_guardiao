@@ -96,6 +96,10 @@
           <span class="contagem-rotulo">Aguardando Empenho</span>
         </div>
         <div class="cartao card-painel">
+          <span class="contagem-numero" id="cardEnviadoFinanceiro">0</span>
+          <span class="contagem-rotulo">Enviados ao Financeiro</span>
+        </div>
+        <div class="cartao card-painel">
           <span class="contagem-numero" id="cardEmpenhados">0</span>
           <span class="contagem-rotulo">Empenhados</span>
         </div>
@@ -107,8 +111,9 @@
 
       <p class="msg-ajuda-importacao ajuda-pagamentos">
         Um processo por ordem de compra (pedidodestaque) do Guardião, a partir de 01/01/2025 (clique na ordem para ver o item).
-        Fica em <strong>A Empenhar</strong> até ter nº de empenho, passa pra <strong>Empenhado</strong> quando tem,
-        e vai pra <strong>Pago</strong> ou <strong>Cancelado</strong> pelos botões.
+        Fica em <strong>A Empenhar</strong> até ter nº de processo, passa pra <strong>Enviado ao Financeiro</strong>
+        quando tem, pra <strong>Empenhado</strong> quando tem nº de empenho, e vai pra <strong>Pago</strong> ou
+        <strong>Cancelado</strong> pelos botões.
       </p>
 
       <section class="cartao secao-pedidos">
@@ -121,6 +126,18 @@
         </div>
         <div id="area-a_empenhar"><p class="msg-vazio">Carregando dado, aguenta ai...</p></div>
         <div class="paginacao" id="paginacao-a_empenhar"></div>
+      </section>
+
+      <section class="cartao secao-pedidos">
+        <div class="secao-cabecalho">
+          <h2>Enviado ao Financeiro</h2>
+          <span class="contador-secao" id="contador-enviado_financeiro">0</span>
+          <button type="button" class="botao-filtrar secao-cabecalho-botao-fim botao-relatorio" data-situacao="enviado_financeiro" data-formato="pdf">PDF</button>
+          <button type="button" class="botao-resetar botao-relatorio" data-situacao="enviado_financeiro" data-formato="csv">CSV</button>
+          <button type="button" class="botao-resetar botao-relatorio" data-situacao="enviado_financeiro" data-formato="xlsx">Planilha</button>
+        </div>
+        <div id="area-enviado_financeiro"><p class="msg-vazio">Carregando dado, aguenta ai...</p></div>
+        <div class="paginacao" id="paginacao-enviado_financeiro"></div>
       </section>
 
       <section class="cartao secao-pedidos">
@@ -167,10 +184,16 @@
     protegerPagina();
     iniciarMenu("pagamentos");
 
-    const NOMES_SITUACAO = { a_empenhar: "A empenhar", empenhado: "Empenhado", pago: "Pago", cancelado: "Cancelado" };
+    const NOMES_SITUACAO = {
+      a_empenhar: "A empenhar",
+      enviado_financeiro: "Enviado ao financeiro",
+      empenhado: "Empenhado",
+      pago: "Pago",
+      cancelado: "Cancelado",
+    };
     // uma secao por situacao, cada uma com a propria paginacao
-    const SECOES = ["a_empenhar", "empenhado", "pago", "cancelado"];
-    const paginaAtual = { a_empenhar: 1, empenhado: 1, pago: 1, cancelado: 1 };
+    const SECOES = ["a_empenhar", "enviado_financeiro", "empenhado", "pago", "cancelado"];
+    const paginaAtual = { a_empenhar: 1, enviado_financeiro: 1, empenhado: 1, pago: 1, cancelado: 1 };
     let opcoes = { tipos: [], areas: [] };
     // linhas exibidas, pela ordem de compra (pedidodestaque) - pra abrir itens/edicao/utilizacao. a
     // mesma ordem so existe numa situacao, entao a chave nao repete entre secoes
@@ -781,6 +804,7 @@
 
         if (resultado.cards) {
           document.getElementById("cardAEmpenhar").textContent = Number(resultado.cards.a_empenhar || 0).toLocaleString("pt-BR");
+          document.getElementById("cardEnviadoFinanceiro").textContent = Number(resultado.cards.enviado_financeiro || 0).toLocaleString("pt-BR");
           document.getElementById("cardEmpenhados").textContent = Number(resultado.cards.empenhado || 0).toLocaleString("pt-BR");
           document.getElementById("cardFinalizados").textContent = Number(resultado.cards.pago || 0).toLocaleString("pt-BR");
         }
