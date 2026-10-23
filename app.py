@@ -4176,6 +4176,22 @@ def api_estoque_movimentacoes():
 SQL_PEDIDO_VIGENTE = "pc.datafim >= CURRENT_DATE"
 
 
+def _sql_atapreco_efetivo(alias):
+    # alguns pedidocabecalho antigos vem com atapreco nulo na base do Guardiao, mesmo tendo
+    # numeroata ou numerocontrato preenchido (ata e contrato sao mutuamente exclusivos por linha) -
+    # sem esse fallback a linha nao batia nem com 'S' nem com 'N' e o saldo dela desaparecia tanto
+    # do abastecimento quanto das abas Ata/Contrato (bug visto no cod. seplag 1066822)
+    return f"""
+        COALESCE(
+            {alias}.atapreco,
+            CASE
+                WHEN {alias}.numeroata IS NOT NULL THEN 'S'
+                WHEN {alias}.numerocontrato IS NOT NULL THEN 'N'
+            END
+        )
+    """
+
+
 def _sql_saldo_vigente(coluna_produto, atapreco):
     # quanto ainda falta entregar (quantidade - quantidadeentregue) nas atas (atapreco 'S') ou nos
     # contratos ('N') vigentes do produto - mesma conta do Saldo em Atas / Saldo em Contratos do
@@ -4187,7 +4203,7 @@ def _sql_saldo_vigente(coluna_produto, atapreco):
             FROM public.pedidoitem pi
             JOIN public.pedidocabecalho pc ON pc.pedidocabecalho = pi.pedidocabecalho
             WHERE pi.produto = {coluna_produto}
-            AND pc.atapreco = '{atapreco}'
+            AND {_sql_atapreco_efetivo('pc')} = '{atapreco}'
             AND {SQL_PEDIDO_VIGENTE}
         )
     """
@@ -4259,8 +4275,8 @@ def api_estoque_abastecimento():
     # nocao de "valido" usada em atas_contratos
     sql_saldo_ata_contrato = f"""
         SELECT
-            COALESCE(SUM(pi.quantidade - COALESCE(pi.quantidadeentregue, 0)) FILTER (WHERE pc.atapreco = 'S'), 0) AS saldo_ata,
-            COALESCE(SUM(pi.quantidade - COALESCE(pi.quantidadeentregue, 0)) FILTER (WHERE pc.atapreco = 'N'), 0) AS saldo_contrato
+            COALESCE(SUM(pi.quantidade - COALESCE(pi.quantidadeentregue, 0)) FILTER (WHERE {_sql_atapreco_efetivo('pc')} = 'S'), 0) AS saldo_ata,
+            COALESCE(SUM(pi.quantidade - COALESCE(pi.quantidadeentregue, 0)) FILTER (WHERE {_sql_atapreco_efetivo('pc')} = 'N'), 0) AS saldo_contrato
         FROM public.pedidoitem pi
         JOIN public.pedidocabecalho pc ON pc.pedidocabecalho = pi.pedidocabecalho
         WHERE pi.produto = %s
@@ -5529,11 +5545,13 @@ def api_atas_contratos():
             ORDER BY pc3.numeroaditivo DESC
             LIMIT 1
         ) vig ON TRUE
-        -- ata ou contrato: ultimo atapreco preenchido na familia
+        -- ata ou contrato: ultimo atapreco preenchido na familia (ou deduzido de numeroata/
+        -- numerocontrato quando a base antiga vem com atapreco nulo - ver _sql_atapreco_efetivo)
         LEFT JOIN LATERAL (
-            SELECT pc5.atapreco
+            SELECT {_sql_atapreco_efetivo('pc5')} AS atapreco
             FROM public.pedidocabecalho pc5
-            WHERE pc5.numeroidentificacao = pc.numeroidentificacao AND pc5.atapreco IS NOT NULL
+            WHERE pc5.numeroidentificacao = pc.numeroidentificacao
+            AND {_sql_atapreco_efetivo('pc5')} IS NOT NULL
             ORDER BY pc5.numeroaditivo DESC
             LIMIT 1
         ) tp ON TRUE
@@ -6721,8 +6739,8 @@ def _incluir_estoque_e_saldos(itens, usuario_logado):
     saldos = run_query(f"""
         SELECT
             pi.produto,
-            COALESCE(SUM(pi.quantidade - COALESCE(pi.quantidadeentregue, 0)) FILTER (WHERE pc.atapreco = 'S'), 0) AS saldo_ata,
-            COALESCE(SUM(pi.quantidade - COALESCE(pi.quantidadeentregue, 0)) FILTER (WHERE pc.atapreco = 'N'), 0) AS saldo_contrato
+            COALESCE(SUM(pi.quantidade - COALESCE(pi.quantidadeentregue, 0)) FILTER (WHERE {_sql_atapreco_efetivo('pc')} = 'S'), 0) AS saldo_ata,
+            COALESCE(SUM(pi.quantidade - COALESCE(pi.quantidadeentregue, 0)) FILTER (WHERE {_sql_atapreco_efetivo('pc')} = 'N'), 0) AS saldo_contrato
         FROM public.pedidoitem pi
         JOIN public.pedidocabecalho pc ON pc.pedidocabecalho = pi.pedidocabecalho
         WHERE pi.produto = ANY(%s)
