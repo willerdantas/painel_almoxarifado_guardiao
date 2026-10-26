@@ -5,3 +5,4 @@ secret_key
 *.xlsx
 .~lock.*#
 .env
+uploads/

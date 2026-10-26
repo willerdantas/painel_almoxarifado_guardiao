@@ -38,6 +38,15 @@ try:
 except ImportError:
     OPENPYXL_DISPONIVEL = False
 
+# pypdf eh so pra comprimir a nota fiscal anexada ao marcar pagamento como Pago - mesmo import
+# tolerante do reportlab/openpyxl acima
+try:
+    from pypdf import PdfReader, PdfWriter
+
+    PYPDF_DISPONIVEL = True
+except ImportError:
+    PYPDF_DISPONIVEL = False
+
 from db import run_query, get_conn, DB_CONFIG, salvar_config
 
 app = Flask(__name__, static_folder="static")
@@ -4810,6 +4819,10 @@ def _garantir_tabelas_pagamento():
         run_query(f"ALTER TABLE sist_logistica.processopagamento ADD COLUMN IF NOT EXISTS {coluna} {tipo}")
     # tabela criada antes do lote do item existir
     run_query("ALTER TABLE sist_logistica.processopagamento ADD COLUMN IF NOT EXISTS lote NUMERIC")
+    # tabela criada antes da nota fiscal do pagamento existir
+    for coluna, tipo in (("nota_fiscal_nome", "TEXT"), ("nota_fiscal_tamanho", "INTEGER"),
+                         ("nota_fiscal_enviada_em", "TIMESTAMP")):
+        run_query(f"ALTER TABLE sist_logistica.processopagamento ADD COLUMN IF NOT EXISTS {coluna} {tipo}")
     _seed_listas_pagamento()
     _tabelas_pagamento_prontas = True
 
@@ -4909,6 +4922,7 @@ SQL_BASE_PAGAMENTOS = f"""
         pac.dsc_nome AS paciente,
         pp.data_utilizacao,
         pp.isn_internacao,
+        pp.nota_fiscal_nome,
         {SQL_SITUACAO_PAGAMENTO} AS situacao
     FROM d
     JOIN public.pedidocabecalho pc ON pc.pedidocabecalho = d.pedidocabecalho
@@ -5407,22 +5421,16 @@ def api_editar_pagamento(pedidodestaque):
 
 @app.route("/api/pagamentos/<int:pedidodestaque>/situacao", methods=["POST"])
 def api_situacao_pagamento(pedidodestaque):
-    # botoes Pago / Cancelar (e Reabrir, pra desfazer). pago exige numero de empenho
+    # botoes Cancelar e Reabrir (pra desfazer) - Pago agora tem rota propria (/pagar), que exige
+    # anexar a nota fiscal
     acao = (request.get_json(force=True) or {}).get("acao")
-    novo = {"pago": "P", "cancelado": "C", "reabrir": None}
+    novo = {"cancelado": "C", "reabrir": None}
     if acao not in novo:
         return jsonify({"ok": False, "msg": "Ação inválida"}), 400
     try:
         _garantir_tabelas_pagamento()
         if not _destaque_existe(pedidodestaque):
             return jsonify({"ok": False, "msg": "Destaque não encontrado"}), 404
-        if acao == "pago":
-            atual = run_query("""
-                SELECT numero_empenho FROM sist_logistica.processopagamento
-                WHERE pedidodestaque = %s
-            """, [pedidodestaque])
-            if not atual or not (atual[0]["numero_empenho"] or "").strip():
-                return jsonify({"ok": False, "msg": "Preencha o número do empenho (Editar) antes de marcar como pago"}), 400
         run_query("""
             INSERT INTO sist_logistica.processopagamento (pedidodestaque, situacao_final, usuario)
             VALUES (%s, %s, %s)
@@ -5432,6 +5440,90 @@ def api_situacao_pagamento(pedidodestaque):
     except Exception as erro:
         return jsonify({"ok": False, "msg": str(erro)}), 500
     return jsonify({"ok": True})
+
+
+# pasta privada (fora de /static) onde fica a nota fiscal de cada pagamento - servida so por
+# /api/pagamentos/<id>/nota_fiscal (atras da sessao), nunca por URL direta/publica
+PASTA_NOTAS_PAGAMENTO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "uploads", "notas_pagamento")
+ASSINATURA_PDF = b"%PDF"
+TAMANHO_MAXIMO_NOTA_FISCAL = 20 * 1024 * 1024
+
+
+def _comprimir_pdf(conteudo):
+    # recompacta os content streams (zlib) e remove objetos duplicados - nao recomprime imagem
+    # embutida (isso exigiria reprocessar cada imagem), mas reduz PDF gerado por sistema/scanner
+    # comum sem precisar de Ghostscript (binario externo, fora do ambiente pip)
+    leitor = PdfReader(io.BytesIO(conteudo))
+    escritor = PdfWriter()
+    escritor.append(leitor)
+    for pagina in escritor.pages:
+        pagina.compress_content_streams()
+    escritor.compress_identical_objects()
+    saida = io.BytesIO()
+    escritor.write(saida)
+    comprimido = saida.getvalue()
+    # se por algum motivo deu maior (pdf ja otimizado, poucas paginas), fica com o original
+    return comprimido if len(comprimido) < len(conteudo) else conteudo
+
+
+@app.route("/api/pagamentos/<int:pedidodestaque>/pagar", methods=["POST"])
+def api_pagar_pagamento(pedidodestaque):
+    # marca como Pago E anexa a nota fiscal (obrigatoria) - exige numero de empenho, igual antes
+    arquivo = request.files.get("nota_fiscal")
+    if not arquivo or not arquivo.filename:
+        return jsonify({"ok": False, "msg": "Anexe a nota fiscal (PDF)"}), 400
+    if not arquivo.filename.lower().endswith(".pdf"):
+        return jsonify({"ok": False, "msg": "A nota fiscal precisa ser um arquivo PDF"}), 400
+
+    conteudo = arquivo.read()
+    if len(conteudo) > TAMANHO_MAXIMO_NOTA_FISCAL:
+        return jsonify({"ok": False, "msg": "Arquivo muito grande (máximo 20MB)"}), 400
+    if not conteudo.startswith(ASSINATURA_PDF):
+        return jsonify({"ok": False, "msg": "Envie um arquivo PDF válido"}), 400
+
+    try:
+        _garantir_tabelas_pagamento()
+        if not _destaque_existe(pedidodestaque):
+            return jsonify({"ok": False, "msg": "Destaque não encontrado"}), 404
+        atual = run_query("""
+            SELECT numero_empenho FROM sist_logistica.processopagamento WHERE pedidodestaque = %s
+        """, [pedidodestaque])
+        if not atual or not (atual[0]["numero_empenho"] or "").strip():
+            return jsonify({"ok": False, "msg": "Preencha o número do empenho (Editar) antes de marcar como pago"}), 400
+
+        if PYPDF_DISPONIVEL:
+            try:
+                conteudo = _comprimir_pdf(conteudo)
+            except Exception:
+                pass  # pdf que o pypdf nao consegue reabrir (criptografado, corrompido) - guarda como veio
+
+        os.makedirs(PASTA_NOTAS_PAGAMENTO, exist_ok=True)
+        with open(os.path.join(PASTA_NOTAS_PAGAMENTO, f"{pedidodestaque}.pdf"), "wb") as destino:
+            destino.write(conteudo)
+
+        run_query("""
+            INSERT INTO sist_logistica.processopagamento
+                (pedidodestaque, situacao_final, nota_fiscal_nome, nota_fiscal_tamanho, nota_fiscal_enviada_em, usuario)
+            VALUES (%s, 'P', %s, %s, now(), %s)
+            ON CONFLICT (pedidodestaque) DO UPDATE SET
+                situacao_final = EXCLUDED.situacao_final,
+                nota_fiscal_nome = EXCLUDED.nota_fiscal_nome,
+                nota_fiscal_tamanho = EXCLUDED.nota_fiscal_tamanho,
+                nota_fiscal_enviada_em = EXCLUDED.nota_fiscal_enviada_em,
+                usuario = EXCLUDED.usuario,
+                _update = now()
+        """, [pedidodestaque, arquivo.filename, len(conteudo), _usuario_sessao()])
+    except Exception as erro:
+        return jsonify({"ok": False, "msg": str(erro)}), 500
+    return jsonify({"ok": True})
+
+
+@app.route("/api/pagamentos/<int:pedidodestaque>/nota_fiscal")
+def api_ver_nota_fiscal_pagamento(pedidodestaque):
+    caminho = os.path.join(PASTA_NOTAS_PAGAMENTO, f"{pedidodestaque}.pdf")
+    if not os.path.isfile(caminho):
+        return jsonify({"erro": "Nota fiscal não encontrada"}), 404
+    return send_from_directory(PASTA_NOTAS_PAGAMENTO, f"{pedidodestaque}.pdf", mimetype="application/pdf")
 
 
 # colunas que o cabecalho da tabela de atas/contratos deixa ordenar (setas ascendente/descendente)

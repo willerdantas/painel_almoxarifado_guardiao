@@ -269,6 +269,7 @@
           <td>${escaparHtml(p.numero_empenho)}</td>
           <td>${escaparHtml(p.data_envio_empenho_br)}</td>
           <td><span class="tag-situacao tag-situacao-${escaparHtml(p.situacao)}">${escaparHtml(NOMES_SITUACAO[p.situacao] || p.situacao)}</span></td>
+          <td>${p.nota_fiscal_nome ? `<a href="/api/pagamentos/${escaparHtml(p.pedidodestaque)}/nota_fiscal" target="_blank" title="${escaparHtml(p.nota_fiscal_nome)}">Ver nota fiscal</a>` : "—"}</td>
           <td>${atualizado}</td>
         </tr>`;
         })
@@ -299,6 +300,7 @@
                 <th>Nº Empenho</th>
                 <th>Envio do Empenho</th>
                 <th>Situação</th>
+                <th>Nota Fiscal</th>
                 <th>Atualizado em</th>
               </tr>
             </thead>
@@ -333,7 +335,7 @@
       container.querySelectorAll("tr.linha-pagamento").forEach((linha) => {
         const processo = processosPorChave[linha.dataset.chave];
         linha.addEventListener("click", (ev) => {
-          if (!ev.target.closest("button")) alternarItens(linha, processo);
+          if (!ev.target.closest("button") && !ev.target.closest("a")) alternarItens(linha, processo);
         });
       });
     }

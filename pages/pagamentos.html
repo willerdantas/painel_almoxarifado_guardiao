@@ -271,10 +271,14 @@
     }
 
     function botoesAcao(processo) {
-      const encerrado = processo.situacao === "pago" || processo.situacao === "cancelado";
       const utilizacao = `<button type="button" class="botao-acao-produto botao-utilizacao">Utilização</button>`;
-      if (encerrado) {
-        return `${utilizacao}<button type="button" class="botao-acao-produto botao-reabrir">Reabrir</button>`;
+      const reabrir = `<button type="button" class="botao-acao-produto botao-reabrir">Reabrir</button>`;
+      // cancelado nao usa Utilização (processo nao foi pra frente) - so Reabrir, pra desfazer
+      if (processo.situacao === "cancelado") {
+        return reabrir;
+      }
+      if (processo.situacao === "pago") {
+        return `${utilizacao}${reabrir}`;
       }
       return `
         <button type="button" class="botao-acao-produto botao-editar">Editar</button>
@@ -321,6 +325,7 @@
           <td>${escaparHtml(p.numero_empenho)}</td>
           <td>${escaparHtml(p.data_envio_empenho_br)}</td>
           <td><span class="tag-situacao tag-situacao-${escaparHtml(p.situacao)}">${escaparHtml(NOMES_SITUACAO[p.situacao] || p.situacao)}</span></td>
+          <td>${p.nota_fiscal_nome ? `<a href="/api/pagamentos/${escaparHtml(p.pedidodestaque)}/nota_fiscal" target="_blank" title="${escaparHtml(p.nota_fiscal_nome)}">Ver nota fiscal</a>` : "—"}</td>
           <td>${atualizado}</td>
           <td><div class="grupo-botoes-linha">${botoesAcao(p)}</div></td>
         </tr>`;
@@ -352,6 +357,7 @@
                 <th>Nº Empenho</th>
                 <th>Envio do Empenho</th>
                 <th>Situação</th>
+                <th>Nota Fiscal</th>
                 <th>Atualizado em</th>
                 <th></th>
               </tr>
@@ -389,11 +395,11 @@
         const processo = processosPorChave[linha.dataset.chave];
         // clique na linha abre os itens; clique nos botoes nao
         linha.addEventListener("click", (ev) => {
-          if (!ev.target.closest("button")) alternarItens(linha, processo);
+          if (!ev.target.closest("button") && !ev.target.closest("a")) alternarItens(linha, processo);
         });
         linha.querySelector(".botao-editar")?.addEventListener("click", () => alternarEdicao(linha, processo));
         linha.querySelector(".botao-utilizacao")?.addEventListener("click", () => alternarUtilizacao(linha, processo));
-        linha.querySelector(".botao-pago")?.addEventListener("click", () => mudarSituacao(processo, "pago"));
+        linha.querySelector(".botao-pago")?.addEventListener("click", () => alternarPagamentoNotaFiscal(linha, processo));
         linha.querySelector(".botao-cancelar")?.addEventListener("click", () => mudarSituacao(processo, "cancelado"));
         linha.querySelector(".botao-reabrir")?.addEventListener("click", () => mudarSituacao(processo, "reabrir"));
       });
@@ -460,7 +466,7 @@
     // ---- edicao (linha logo abaixo do processo) ----
     // fecha qualquer detalhe aberto (itens ou edicao) - um por vez
     function fecharEdicoes() {
-      document.querySelectorAll(".linha-edicao-pagamento, .linha-itens-pagamento, .linha-utilizacao-pagamento").forEach((el) => el.remove());
+      document.querySelectorAll(".linha-edicao-pagamento, .linha-itens-pagamento, .linha-utilizacao-pagamento, .linha-nota-fiscal-pagamento").forEach((el) => el.remove());
       document.querySelectorAll(".linha-produto-ativa").forEach((el) => el.classList.remove("linha-produto-ativa"));
     }
 
@@ -470,6 +476,14 @@
       if (aberta) return;
       linha.classList.add("linha-produto-ativa");
 
+      // A Empenhar nao tem empenho ainda - esses dois campos nem aparecem, e os outros passam a
+      // ser obrigatorios. Enviado ao Financeiro ja tem o processo enviado - mostra empenho/data,
+      // mas so o nº empenho e obrigatorio (data de envio fica livre)
+      const mostrarEmpenho = processo.situacao !== "a_empenhar";
+      const camposObrigatorios = processo.situacao === "a_empenhar";
+      const empenhoObrigatorio = processo.situacao === "enviado_financeiro";
+      const obrigatorio = (sim) => (sim ? "required" : "");
+
       const tr = document.createElement("tr");
       tr.className = "linha-edicao-pagamento";
       tr.innerHTML = `
@@ -478,30 +492,31 @@
             <div class="grade-filtros">
               <div class="campo-filtro campo-curto">
                 <label>Tipo de Aquisição</label>
-                <select name="tipoaquisicaopagamento">${opcoesSelect(opcoes.tipos, processo.tipoaquisicaopagamento, "-")}</select>
+                <select name="tipoaquisicaopagamento" ${obrigatorio(camposObrigatorios)}>${opcoesSelect(opcoes.tipos, processo.tipoaquisicaopagamento, "-")}</select>
               </div>
               <div class="campo-filtro campo-curto">
                 <label>Área Vinculada</label>
-                <select name="areavinculada">${opcoesSelect(opcoes.areas, processo.areavinculada, "-")}</select>
+                <select name="areavinculada" ${obrigatorio(camposObrigatorios)}>${opcoesSelect(opcoes.areas, processo.areavinculada, "-")}</select>
               </div>
               <div class="campo-filtro campo-curto">
                 <label>Nº Processo</label>
-                <input type="text" name="numero_processo" value="${escaparHtml(processo.numero_processo)}" />
+                <input type="text" name="numero_processo" value="${escaparHtml(processo.numero_processo)}" ${obrigatorio(camposObrigatorios)} />
               </div>
               <div class="campo-filtro campo-curto">
                 <label>Prioridade</label>
-                <select name="prioridade">
+                <select name="prioridade" ${obrigatorio(camposObrigatorios)}>
                   ${["", "1", "2", "3"].map((v) => `<option value="${v}" ${String(processo.prioridade ?? "") === v ? "selected" : ""}>${v || "-"}</option>`).join("")}
                 </select>
               </div>
+              ${mostrarEmpenho ? `
               <div class="campo-filtro campo-curto">
                 <label>Nº Empenho</label>
-                <input type="text" name="numero_empenho" value="${escaparHtml(processo.numero_empenho)}" />
+                <input type="text" name="numero_empenho" value="${escaparHtml(processo.numero_empenho)}" ${obrigatorio(empenhoObrigatorio)} />
               </div>
               <div class="campo-filtro campo-curto">
                 <label>Data de Envio do Empenho</label>
                 <input type="date" name="data_envio_empenho" value="${escaparHtml(processo.data_envio_empenho_iso)}" />
-              </div>
+              </div>` : ""}
             </div>
             <div class="grupo-botoes-filtro">
               <button type="submit" class="botao-filtrar">Salvar</button>
@@ -526,6 +541,73 @@
             method: "PUT",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(corpo),
+          });
+          const dado = await resp.json();
+          if (!dado.ok) {
+            erro.textContent = dado.msg || "Não foi possível salvar";
+            return;
+          }
+          recarregarSecoes();
+        } catch (e) {
+          erro.textContent = "Sem sinal de fumaça com o servidor";
+        } finally {
+          botao.disabled = false;
+        }
+      });
+    }
+
+    // ---- marcar como Pago: so com a nota fiscal anexada (PDF) ----
+    function alternarPagamentoNotaFiscal(linha, processo) {
+      const aberta = linha.nextElementSibling?.classList.contains("linha-nota-fiscal-pagamento");
+      fecharEdicoes();
+      if (aberta) return;
+      linha.classList.add("linha-produto-ativa");
+
+      const tr = document.createElement("tr");
+      tr.className = "linha-nota-fiscal-pagamento";
+      tr.innerHTML = `
+        <td colspan="${linha.children.length}">
+          <form class="form-cadastro form-nota-fiscal-pagamento">
+            <div class="grade-filtros">
+              <div class="campo-filtro campo-largo">
+                <label>Nota Fiscal (PDF)</label>
+                <input type="file" name="nota_fiscal" accept="application/pdf,.pdf" required />
+              </div>
+            </div>
+            ${processo.nota_fiscal_nome ? `<p class="msg-vazio">Já tem nota fiscal anexada: ${escaparHtml(processo.nota_fiscal_nome)}. Enviar outra substitui essa.</p>` : ""}
+            <div class="grupo-botoes-filtro">
+              <button type="submit" class="botao-filtrar">Marcar como Pago</button>
+              <button type="button" class="botao-resetar botao-fechar-edicao">Fechar</button>
+            </div>
+            <p class="erro-login"></p>
+          </form>
+        </td>`;
+      linha.after(tr);
+
+      const form = tr.querySelector("form");
+      const campoArquivo = form.nota_fiscal;
+      tr.querySelector(".botao-fechar-edicao").addEventListener("click", fecharEdicoes);
+      form.addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        const erro = form.querySelector(".erro-login");
+        erro.textContent = "";
+        const arquivo = campoArquivo.files[0];
+        if (!arquivo) {
+          erro.textContent = "Selecione o arquivo PDF da nota fiscal";
+          return;
+        }
+        if (!arquivo.name.toLowerCase().endsWith(".pdf")) {
+          erro.textContent = "A nota fiscal precisa ser um arquivo PDF";
+          return;
+        }
+        const corpo = new FormData();
+        corpo.append("nota_fiscal", arquivo);
+        const botao = form.querySelector('button[type="submit"]');
+        botao.disabled = true;
+        try {
+          const resp = await fetch(`/api/pagamentos/${encodeURIComponent(processo.pedidodestaque)}/pagar`, {
+            method: "POST",
+            body: corpo,
           });
           const dado = await resp.json();
           if (!dado.ok) {
@@ -762,7 +844,6 @@
 
     async function mudarSituacao(processo, acao) {
       const mensagens = {
-        pago: `Marcar a ordem de compra ${processo.pedidodestaque} (${processo.fornecedor ?? ""}) como PAGA?`,
         cancelado: `CANCELAR o processo da ordem de compra ${processo.pedidodestaque} (${processo.fornecedor ?? ""})?`,
         reabrir: `Reabrir o processo da ordem de compra ${processo.pedidodestaque}? Ele volta a ficar em aberto.`,
       };
