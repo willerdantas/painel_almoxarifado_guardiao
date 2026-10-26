@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>INSYSTEM | Planejamentos de Aquisição Salvos</title>
+  <link rel="stylesheet" href="/static/css/style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <div id="menuContainer"></div>
+
+    <main class="conteudo">
+      <div class="topo-pagina">
+        <h1>Planejamentos de Aquisição Salvos</h1>
+        <div class="topo-direita">
+          <div class="area-usuario">
+            <span class="usuario-logado" id="usuarioLogado"></span>
+            <button class="botao-sair" id="botaoSairTopo">Sair</button>
+          </div>
+          <img src="/static/logo_insystem.png" alt="INSYSTEM" class="logo-topo" />
+        </div>
+      </div>
+
+      <div class="secao-navegacao">
+        <a href="/pages/planejamento_aquisicao.html" class="botao-navegacao">◂ Voltar pra Planejamento de Aquisição</a>
+      </div>
+
+      <section class="cartao secao-pedidos">
+        <div class="secao-cabecalho">
+          <h2>Planejamentos Salvos</h2>
+          <span class="contador-secao" id="contadorPlanejamentos">0</span>
+        </div>
+        <p class="msg-ajuda-importacao">
+          Clique em Reaproveitar pra levar os itens desse planejamento pra um novo, em Planejamento de Aquisição
+          (consumo e estoque são recalculados na hora - só a quantidade e o valor unitário vêm do planejamento salvo).
+          Isso substitui a lista que estiver em andamento lá.
+        </p>
+        <div id="areaPlanejamentos">
+          <p class="msg-vazio">Carregando dado, aguenta ai...</p>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/static/js/sidebar.js"></script>
+  <script>
+    // caverna so abre pra quem tem crachá - mesma chave "planejamento_aquisicao" de quem pode ver
+    // planejamento_aquisicao.html (essa pagina nao tem item proprio no menu, so se chega pelo
+    // botao "Planejamentos Salvos" la)
+    protegerPagina();
+    iniciarMenu("planejamento_aquisicao");
+
+    const CHAVE_RASCUNHO = "planejamento_aquisicao_rascunho";
+
+    function renderizarPlanejamentos(dados) {
+      const container = document.getElementById("areaPlanejamentos");
+      document.getElementById("contadorPlanejamentos").textContent = dados.length.toLocaleString("pt-BR");
+
+      if (!Array.isArray(dados) || dados.length === 0) {
+        container.innerHTML = '<p class="msg-vazio">Nenhum planejamento salvo ainda.</p>';
+        return;
+      }
+
+      const linhas = dados
+        .map((p) => {
+          const valorMensal = Number(p.valor_total_mensal) || 0;
+          return `
+        <tr>
+          <td>${escaparHtml(p.numero)}</td>
+          <td>${escaparHtml(p.criado_em)}</td>
+          <td>${escaparHtml(p.identificacao)}</td>
+          <td>${Number(p.itens).toLocaleString("pt-BR")}</td>
+          <td>${formatarMoeda(valorMensal)}</td>
+          <td>${formatarMoeda(valorMensal * 12)}</td>
+          <td><button type="button" class="botao-acao-produto botao-reaproveitar" data-id="${escaparHtml(p.planejamentoaquisicao)}" data-numero="${escaparHtml(p.numero)}">Reaproveitar</button></td>
+        </tr>`;
+        })
+        .join("");
+
+      container.innerHTML = `
+        <table class="tabela-dados">
+          <thead>
+            <tr>
+              <th>Número</th>
+              <th>Criado em</th>
+              <th>Usuário</th>
+              <th>Itens</th>
+              <th>Valor Total Mensal</th>
+              <th>Valor Total Anual</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>${linhas}</tbody>
+        </table>`;
+
+      container.querySelectorAll(".botao-reaproveitar").forEach((botao) => {
+        botao.addEventListener("click", () => reaproveitar(botao));
+      });
+    }
+
+    async function reaproveitar(botao) {
+      if (!confirm(`Levar os itens do planejamento ${botao.dataset.numero} pra um novo planejamento? Isso substitui a lista que estiver em andamento em Planejamento de Aquisição.`)) {
+        return;
+      }
+      botao.disabled = true;
+      try {
+        const resp = await fetch(`/api/planejamento_aquisicao/salvos/${encodeURIComponent(botao.dataset.id)}/reaproveitar`);
+        const itens = await resp.json();
+        if (itens.erro) throw new Error(itens.erro);
+        if (!itens.length) {
+          alert("Esse planejamento não tem itens (ou os produtos não existem mais).");
+          return;
+        }
+        localStorage.setItem(CHAVE_RASCUNHO, JSON.stringify({ classe: "", subgrupo: "", armazem: "", itens }));
+        window.location.href = "/pages/planejamento_aquisicao.html";
+      } catch (erro) {
+        alert(`Não foi possível reaproveitar: ${erro.message || erro}`);
+      } finally {
+        botao.disabled = false;
+      }
+    }
+
+    async function buscarPlanejamentos() {
+      const container = document.getElementById("areaPlanejamentos");
+      try {
+        const resp = await fetch("/api/planejamento_aquisicao/salvos");
+        const dados = await resp.json();
+        if (dados.erro) throw new Error(dados.erro);
+        renderizarPlanejamentos(dados);
+      } catch (erro) {
+        container.innerHTML = `<p class="msg-vazio">Erro ao caçar dados: ${escaparHtml(String(erro))}</p>`;
+      }
+    }
+
+    buscarPlanejamentos();
+  </script>
+</body>
+</html>

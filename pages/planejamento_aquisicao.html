@@ -76,14 +76,34 @@
           <h2>Itens</h2>
           <span class="contador-secao" id="contadorItens">0</span>
           <button type="button" class="botao-filtrar secao-cabecalho-botao-fim" id="botaoInserirItens">+ Inserir Itens</button>
+          <button type="button" class="botao-resetar" id="botaoSalvarPlanejamento">Salvar</button>
+          <button type="button" class="botao-resetar" id="botaoVerSalvos">Planejamentos Salvos</button>
           <button type="button" class="botao-resetar" id="botaoCsv">CSV</button>
           <button type="button" class="botao-resetar" id="botaoXlsx">Planilha</button>
           <button type="button" class="botao-resetar" id="botaoPdf">PDF</button>
         </div>
         <p class="msg-ajuda-importacao">
           Qtde. Sugerida = média mensal de consumo dos últimos 6 meses (todas as saídas), arredondada pra cima.
-          Qtde. Sugerida e Valor Unitário (que vem do custo médio) podem ser alterados direto na tabela. A lista não é salva: use CSV, Planilha ou PDF pra guardar.
+          Qtde. Sugerida e Valor Unitário (que vem do custo médio) podem ser alterados direto na tabela.
+          A lista fica guardada automaticamente neste navegador enquanto você navega pelo sistema;
+          pra guardar de verdade (com número) clique em Salvar, ou use CSV/Planilha/PDF.
         </p>
+
+        <form id="formSalvarPlanejamento" class="form-cadastro oculto">
+          <div class="grade-filtros">
+            <div class="campo-filtro campo-curto">
+              <label for="numeroPlanejamento">Número do Planejamento</label>
+              <input type="text" id="numeroPlanejamento" placeholder="Ex.: 01/2026 (em branco gera automático)" />
+            </div>
+            <div class="campo-filtro campo-acao">
+              <div class="grupo-botoes-filtro">
+                <button type="submit" class="botao-filtrar">Confirmar</button>
+                <button type="button" class="botao-resetar" id="botaoFecharSalvar">Fechar</button>
+              </div>
+            </div>
+          </div>
+          <p class="erro-login"></p>
+        </form>
 
         <form id="formInserirItens" class="form-cadastro oculto">
           <div class="grade-filtros">
@@ -116,11 +136,50 @@
     protegerPagina();
     iniciarMenu("planejamento_aquisicao");
 
-    // a lista vive so aqui (nao vai pro banco): cada item eh a linha que veio da api + "quantidade",
-    // que comeca na sugestao e o usuario pode mudar
+    // a lista so vai pro banco quando o usuario clica em Salvar - antes disso vive so aqui, mas um
+    // rascunho (filtros + itens) fica guardado no localStorage pra nao se perder enquanto o usuario
+    // navega pra outras paginas do sistema (ou volta de "Planejamentos Salvos" com um reaproveitado)
+    const CHAVE_RASCUNHO = "planejamento_aquisicao_rascunho";
     let itens = [];
     let paginaAtual = 1;
     const TAMANHO_PAGINA = 20;
+
+    function salvarRascunho() {
+      try {
+        localStorage.setItem(CHAVE_RASCUNHO, JSON.stringify({
+          classe: document.getElementById("filtroClasse").value,
+          subgrupo: document.getElementById("filtroSubgrupo").value,
+          armazem: document.getElementById("filtroArmazem").value,
+          itens,
+        }));
+      } catch (e) {
+        // sem localStorage (modo privado, espaco cheio...) - a tela continua funcionando normal,
+        // so sem persistir entre paginas
+      }
+    }
+
+    function limparRascunho() {
+      try {
+        localStorage.removeItem(CHAVE_RASCUNHO);
+      } catch (e) {
+        // nada a fazer
+      }
+    }
+
+    function restaurarRascunho() {
+      let rascunho;
+      try {
+        rascunho = JSON.parse(localStorage.getItem(CHAVE_RASCUNHO) || "null");
+      } catch (e) {
+        return false;
+      }
+      if (!rascunho || !Array.isArray(rascunho.itens) || !rascunho.itens.length) return false;
+      document.getElementById("filtroClasse").value = rascunho.classe || "";
+      document.getElementById("filtroSubgrupo").value = rascunho.subgrupo || "";
+      if (rascunho.armazem) document.getElementById("filtroArmazem").value = rascunho.armazem;
+      itens = rascunho.itens;
+      return true;
+    }
 
     function quantidadeSugerida(item) {
       return Math.ceil(Number(item.media_mensal) || 0);
@@ -166,6 +225,10 @@
       document.getElementById("cardValorTotal").textContent = formatarMoeda(valorTotal);
       document.getElementById("cardValorTotalAnual").textContent = formatarMoeda(valorTotal * 12);
       document.getElementById("contadorItens").textContent = itens.length.toLocaleString("pt-BR");
+      // chamada em todo caminho que muda "itens" (Gerar, Limpar, Inserir, Remover, editar
+      // quantidade/valor na tabela) - um unico ponto garante que o rascunho nunca fica desatualizado
+      if (itens.length) salvarRascunho();
+      else limparRascunho();
     }
 
     // ---- tabela ----
@@ -317,6 +380,56 @@
       itens = [];
       paginaAtual = 1;
       renderizarItens("Escolha os filtros (ou deixe em branco pra todos os itens dos seus armazéns) e clique em Gerar.");
+    });
+
+    // ---- salvar planejamento (numero informado ou gerado automatico "NN/ano") ----
+    const formSalvarPlanejamento = document.getElementById("formSalvarPlanejamento");
+
+    document.getElementById("botaoSalvarPlanejamento").addEventListener("click", () => {
+      if (!itens.length) {
+        alert("Gere ou insira itens antes de salvar.");
+        return;
+      }
+      formSalvarPlanejamento.classList.toggle("oculto");
+      if (!formSalvarPlanejamento.classList.contains("oculto")) document.getElementById("numeroPlanejamento").focus();
+    });
+    document.getElementById("botaoFecharSalvar").addEventListener("click", () => {
+      formSalvarPlanejamento.reset();
+      formSalvarPlanejamento.querySelector(".erro-login").textContent = "";
+      formSalvarPlanejamento.classList.add("oculto");
+    });
+    document.getElementById("botaoVerSalvos").addEventListener("click", () => {
+      window.location.href = "/pages/planejamento_aquisicao_salvos.html";
+    });
+
+    formSalvarPlanejamento.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const erro = formSalvarPlanejamento.querySelector(".erro-login");
+      erro.textContent = "";
+      const botao = formSalvarPlanejamento.querySelector('button[type="submit"]');
+      botao.disabled = true;
+      try {
+        const resp = await fetch("/api/planejamento_aquisicao/salvar", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            numero: document.getElementById("numeroPlanejamento").value.trim(),
+            itens,
+          }),
+        });
+        const dado = await resp.json();
+        if (!dado.ok) {
+          erro.textContent = dado.msg || "Não foi possível salvar";
+          return;
+        }
+        alert(`Planejamento ${dado.numero} salvo.`);
+        formSalvarPlanejamento.reset();
+        formSalvarPlanejamento.classList.add("oculto");
+      } catch (e) {
+        erro.textContent = "Sem sinal de fumaça com o servidor";
+      } finally {
+        botao.disabled = false;
+      }
     });
 
     // ---- inserir itens ----
@@ -483,7 +596,11 @@
       if (!ev.target.closest(".campo-autocompletar")) esconderTodasSugestoes();
     });
 
-    iniciarFiltroArmazemCondicional("filtroArmazem", "blocoFiltroArmazem");
+    // so restaura o rascunho depois do <select> de armazem estar populado (senao o value salvo
+    // nao acha a <option> correspondente e fica vazio)
+    iniciarFiltroArmazemCondicional("filtroArmazem", "blocoFiltroArmazem").then(() => {
+      if (restaurarRascunho()) renderizarItens();
+    });
   </script>
 </body>
 </html>

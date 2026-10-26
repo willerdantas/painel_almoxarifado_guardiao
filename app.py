@@ -103,6 +103,7 @@ PAGES = [
     "processos_aquisicao.html",
     "processos_aquisicao_favoritos.html",
     "planejamento_aquisicao.html",
+    "planejamento_aquisicao_salvos.html",
     "painel_pedidos.html",
     "pagamentos.html",
     "pagamentos_favoritos.html",
@@ -873,6 +874,29 @@ TABELAS_SIST_LOGISTICA = {
             usuario VARCHAR(60),
             _creation TIMESTAMP NOT NULL DEFAULT now(),
             _update TIMESTAMP NOT NULL DEFAULT now()
+        )
+    """,
+    # planejamento salvo (botao Salvar de planejamento_aquisicao.html) - numero e unico (gerado
+    # "NN/ano" quando o usuario deixa em branco). o rascunho em andamento (enquanto o usuario
+    # navega entre paginas) fica no localStorage do navegador, nao aqui - isso aqui e so o
+    # planejamento que o usuario decidiu guardar de verdade
+    "planejamentoaquisicao": """
+        CREATE TABLE IF NOT EXISTS sist_logistica.planejamentoaquisicao (
+            planejamentoaquisicao SERIAL PRIMARY KEY,
+            numero TEXT NOT NULL UNIQUE,
+            identificacao VARCHAR(60) NOT NULL,
+            _creation TIMESTAMP NOT NULL DEFAULT now(),
+            _update TIMESTAMP NOT NULL DEFAULT now()
+        )
+    """,
+    "planejamentoaquisicaoitem": """
+        CREATE TABLE IF NOT EXISTS sist_logistica.planejamentoaquisicaoitem (
+            planejamentoaquisicaoitem SERIAL PRIMARY KEY,
+            planejamentoaquisicao INTEGER NOT NULL
+                REFERENCES sist_logistica.planejamentoaquisicao(planejamentoaquisicao) ON DELETE CASCADE,
+            produto NUMERIC NOT NULL,
+            quantidade NUMERIC NOT NULL,
+            valor_unitario NUMERIC NOT NULL
         )
     """,
 }
@@ -7472,6 +7496,141 @@ def api_planejamento_aquisicao_produtos():
             return jsonify([])
         sql, params = _sql_planejamento_aquisicao(request.args, [int(linha["produto"]) for linha in candidatos])
         return jsonify(run_query(sql, params))
+    except Exception as erro:
+        return jsonify({"erro": str(erro)}), 500
+
+
+_tabelas_planejamento_prontas = False
+
+
+def _garantir_tabelas_planejamento():
+    global _tabelas_planejamento_prontas
+    if _tabelas_planejamento_prontas:
+        return
+    run_query("CREATE SCHEMA IF NOT EXISTS sist_logistica")
+    for nome in ("planejamentoaquisicao", "planejamentoaquisicaoitem"):
+        run_query(TABELAS_SIST_LOGISTICA[nome])
+    _tabelas_planejamento_prontas = True
+
+
+def _gerar_numero_planejamento():
+    # "NN/ano" - NN eh o maior prefixo numerico ja usado nesse ano, mais 1 (sem reaproveitar buraco
+    # de numero excluido, soma do zero se nunca teve planejamento nesse ano ainda)
+    ano = datetime.date.today().year
+    linhas = run_query(
+        "SELECT numero FROM sist_logistica.planejamentoaquisicao WHERE numero LIKE %s", [f"%/{ano}"]
+    )
+    maior = 0
+    for linha in linhas:
+        prefixo = (linha["numero"] or "").split("/")[0]
+        if prefixo.isdigit():
+            maior = max(maior, int(prefixo))
+    return f"{maior + 1:02d}/{ano}"
+
+
+@app.route("/api/planejamento_aquisicao/salvar", methods=["POST"])
+def api_planejamento_aquisicao_salvar():
+    # botao Salvar - grava o planejamento com numero (informado ou gerado "NN/ano") e os itens
+    # (so produto + quantidade + valor_unitario: consumo/estoque sao recalculados na hora de
+    # reaproveitar, nao fica uma foto velha guardada)
+    dados = request.get_json(force=True) or {}
+    numero = (dados.get("numero") or "").strip()
+    itens = dados.get("itens")
+    if not isinstance(itens, list) or not itens:
+        return jsonify({"ok": False, "msg": "Inclua pelo menos um item antes de salvar"}), 400
+
+    linhas_item = []
+    for item in itens:
+        try:
+            produto = int(item.get("cod_produto"))
+            quantidade = float(item.get("quantidade") or 0)
+            valor_unitario = float(item.get("valor_unitario") or 0)
+        except (TypeError, ValueError):
+            return jsonify({"ok": False, "msg": "Item da lista com produto/quantidade/valor inválido"}), 400
+        linhas_item.append((produto, quantidade, valor_unitario))
+
+    try:
+        _garantir_tabelas_planejamento()
+        if numero:
+            existe = run_query(
+                "SELECT 1 FROM sist_logistica.planejamentoaquisicao WHERE numero = %s", [numero]
+            )
+            if existe:
+                return jsonify({"ok": False, "msg": f"Já existe um planejamento com o número {numero}"}), 400
+        else:
+            numero = _gerar_numero_planejamento()
+
+        conexao = get_conn()
+        try:
+            with conexao.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO sist_logistica.planejamentoaquisicao (numero, identificacao) VALUES (%s, %s) "
+                    "RETURNING planejamentoaquisicao",
+                    [numero, _usuario_sessao()],
+                )
+                planejamentoaquisicao = cursor.fetchone()[0]
+                cursor.executemany(
+                    "INSERT INTO sist_logistica.planejamentoaquisicaoitem "
+                    "(planejamentoaquisicao, produto, quantidade, valor_unitario) VALUES (%s, %s, %s, %s)",
+                    [(planejamentoaquisicao, produto, quantidade, valor_unitario)
+                     for produto, quantidade, valor_unitario in linhas_item],
+                )
+            conexao.commit()
+        except Exception:
+            conexao.rollback()
+            raise
+        finally:
+            conexao.close()
+    except Exception as erro:
+        return jsonify({"ok": False, "msg": str(erro)}), 500
+    return jsonify({"ok": True, "numero": numero})
+
+
+@app.route("/api/planejamento_aquisicao/salvos")
+def api_planejamento_aquisicao_salvos():
+    # tela "Planejamentos Salvos" - um registro por planejamento, com totais calculados em cima
+    # dos itens gravados
+    try:
+        _garantir_tabelas_planejamento()
+        return jsonify(run_query("""
+            SELECT
+                pa.planejamentoaquisicao,
+                pa.numero,
+                pa.identificacao,
+                to_char(pa._creation, 'DD-MM-YY HH24:MI') AS criado_em,
+                count(pai.planejamentoaquisicaoitem) AS itens,
+                COALESCE(SUM(pai.quantidade * pai.valor_unitario), 0) AS valor_total_mensal
+            FROM sist_logistica.planejamentoaquisicao pa
+            LEFT JOIN sist_logistica.planejamentoaquisicaoitem pai
+                ON pai.planejamentoaquisicao = pa.planejamentoaquisicao
+            GROUP BY pa.planejamentoaquisicao, pa.numero, pa.identificacao, pa._creation
+            ORDER BY pa._creation DESC
+        """))
+    except Exception as erro:
+        return jsonify({"erro": str(erro)}), 500
+
+
+@app.route("/api/planejamento_aquisicao/salvos/<int:planejamentoaquisicao>/reaproveitar")
+def api_planejamento_aquisicao_reaproveitar(planejamentoaquisicao):
+    # botao Reaproveitar - pega o produto/quantidade/valor salvos, mas recalcula consumo/estoque
+    # na hora (dado velho guardado so confundiria quem ta montando um planejamento novo)
+    try:
+        _garantir_tabelas_planejamento()
+        salvos = run_query("""
+            SELECT produto, quantidade, valor_unitario FROM sist_logistica.planejamentoaquisicaoitem
+            WHERE planejamentoaquisicao = %s
+        """, [planejamentoaquisicao])
+        if not salvos:
+            return jsonify([])
+        ajustes = {int(linha["produto"]): linha for linha in salvos}
+        sql, params = _sql_planejamento_aquisicao(request.args, list(ajustes.keys()))
+        itens = run_query(sql, params)
+        for item in itens:
+            ajuste = ajustes.get(int(item["cod_produto"]))
+            if ajuste:
+                item["quantidade"] = float(ajuste["quantidade"])
+                item["valor_unitario"] = float(ajuste["valor_unitario"])
+        return jsonify(itens)
     except Exception as erro:
         return jsonify({"erro": str(erro)}), 500
 
