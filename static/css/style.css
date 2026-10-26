@@ -1198,6 +1198,39 @@ tr.linha-contrato-sem-saldo:hover {
   background: #ffeeb0;
 }
 
+/* legenda das cores acima (tr.linha-sem-contrato / tr.linha-contrato-sem-saldo), ao lado do
+   contador de itens no cabecalho da secao - estoque.html, estoque_critico.html e vencidos.html */
+.legenda-cores-produtos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: center;
+  font-size: 12px;
+  color: var(--azul-escuro);
+}
+
+.legenda-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.legenda-amostra {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  border: 1px solid var(--cinza-borda);
+}
+
+.legenda-sem-contrato {
+  background: #fbdede;
+}
+
+.legenda-contrato-sem-saldo {
+  background: #fff6cc;
+}
+
 .linha-lotes td,
 .linha-detalhe-aditivos td,
 .linha-detalhe-itens td {
