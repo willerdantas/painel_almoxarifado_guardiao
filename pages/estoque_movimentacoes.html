@@ -72,6 +72,7 @@
     const nomeProduto = parametros.get("nome_produto") || "";
     const codSeplag = parametros.get("cod_seplag") || "";
     const codAlmox = parametros.get("cod_almox") || "";
+    const lote = parametros.get("lote") || "";
     const dataInicio = parametros.get("data_inicio") || "";
     const dataFim = parametros.get("data_fim") || "";
 
@@ -96,7 +97,7 @@
       document.getElementById("cartaoResumo").innerHTML = `
         <h2 style="margin-bottom: 10px;">${escaparHtml(nomeProduto || "Produto " + produto)}</h2>
         <p style="font-size: 13px; color: #556; margin-bottom: 14px;">
-          Cód. Produto: ${escaparHtml(produto)} · Cód. Seplag: ${escaparHtml(codSeplag !== "" ? codSeplag : "—")} · Cód. Almox: ${escaparHtml(codAlmox !== "" ? codAlmox : "—")} · Período: ${escaparHtml(periodo)}
+          Cód. Produto: ${escaparHtml(produto)} · Cód. Seplag: ${escaparHtml(codSeplag !== "" ? codSeplag : "—")} · Cód. Almox: ${escaparHtml(codAlmox !== "" ? codAlmox : "—")}${lote ? ` · Lote: ${escaparHtml(lote)}` : ""} · Período: ${escaparHtml(periodo)}
         </p>
         <div class="barra-saldo-linha">
           <span class="saldo-info"><strong>Estoque Atual (independente do período acima):</strong> ${
@@ -134,6 +135,10 @@
           <td style="color: ${cor}; font-weight: 600;">${quantidade.toLocaleString("pt-BR")}</td>
           <td>${formatarMoeda(item.valor_unitario)}</td>
           <td style="color: ${cor}; font-weight: 600;">${formatarMoeda(item.subtotal)}</td>
+          <td>${escaparHtml(item.numero_nota)}</td>
+          <td>${escaparHtml(item.serie_nota)}</td>
+          <td>${escaparHtml(item.data_emissao)}</td>
+          <td class="celula-quebra">${escaparHtml(item.fornecedor)}</td>
         </tr>`;
         })
         .join("");
@@ -149,6 +154,10 @@
               <th>Quantidade</th>
               <th>Vl. Unitário</th>
               <th>Subtotal</th>
+              <th>Nº Nota</th>
+              <th>Série</th>
+              <th>Emissão</th>
+              <th>Fornecedor</th>
             </tr>
           </thead>
           <tbody>${linhas}</tbody>
@@ -164,6 +173,7 @@
 
       try {
         const params = new URLSearchParams({ produto });
+        if (lote) params.set("lote", lote);
         if (dataInicio) params.set("data_inicio", dataInicio);
         if (dataFim) params.set("data_fim", dataFim);
 

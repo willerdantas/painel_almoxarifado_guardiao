@@ -307,6 +307,10 @@ def login():
             "msg": "Sem conexão com o banco de dados. Entre com o usuário de teste para configurar a conexão.",
         }), 503
 
+    # so confirma que a identificacao existe no Guardiao e pega o nome pra exibir - de proposito
+    # nao olha public.usuario.expira/status/bloqueado (controle de senha/vencimento do Guardiao):
+    # senha e sessao desse sistema sao 100% proprias (sist_logistica.sistemausuario), sem
+    # vencimento e sem depender de nenhuma coluna/tabela de outro sistema
     sql = """
         SELECT
             u.identificacao,
@@ -646,6 +650,9 @@ TABELAS_SIST_LOGISTICA = {
             PRIMARY KEY (sistemaperfil, pagina)
         )
     """,
+    # decisao: senha sem vencimento, de proposito. NAO adicionar coluna de validade/expiracao aqui
+    # nem vincular a public.usuario.expira (coluna de expiracao do Guardiao, que esse login nunca
+    # consultou) ou a qualquer outra tabela - login so olha "tem senha_hash?" + confere o hash
     "sistemausuario": """
         CREATE TABLE IF NOT EXISTS sist_logistica.sistemausuario (
             sistemausuario SERIAL PRIMARY KEY,
@@ -4081,21 +4088,24 @@ def api_estoque_contratos():
     return _consulta_generica(sql, params)
 
 
-@app.route("/api/estoque_movimentacoes")
-def api_estoque_movimentacoes():
-    # relatorio de entradas (entradaitem) e saidas (saidaitem) de um produto - entrada usa o custo
-    # unitario dela mesma, saida usa o custo medio do produto (saida nao guarda preco proprio)
-    produto = request.args.get("produto")
-    data_inicio = request.args.get("data_inicio")
-    data_fim = request.args.get("data_fim")
-    if not produto:
-        return jsonify({"erro": "produto obrigatorio"}), 400
+def _filtros_estoque_movimentacoes(args):
+    # condicoes/params compartilhados pelo relatorio (/api/estoque_movimentacoes) e pelo calendario
+    # (/api/estoque_movimentacoes_periodo) - os dois tem que concordar no mesmo universo de linhas
+    produto = args.get("produto")
+    lote = args.get("lote")
+    data_inicio = args.get("data_inicio")
+    data_fim = args.get("data_fim")
 
     condicoes_entrada = ["lt.produto = %s"]
     params_entrada = [produto]
     condicoes_saida = ["lt.produto = %s"]
     params_saida = [produto]
 
+    if lote:
+        condicoes_entrada.append("lt.lotefornecedor ILIKE %s")
+        params_entrada.append(f"%{lote}%")
+        condicoes_saida.append("lt.lotefornecedor ILIKE %s")
+        params_saida.append(f"%{lote}%")
     if data_inicio:
         condicoes_entrada.append("ei._creation >= %s")
         params_entrada.append(data_inicio)
@@ -4107,8 +4117,25 @@ def api_estoque_movimentacoes():
         condicoes_saida.append("si._creation < (%s::date + INTERVAL '1 day')")
         params_saida.append(data_fim)
 
+    return condicoes_entrada, params_entrada, condicoes_saida, params_saida
+
+
+@app.route("/api/estoque_movimentacoes")
+def api_estoque_movimentacoes():
+    # relatorio de entradas (entradaitem) e saidas (saidaitem) de um produto - entrada usa o custo
+    # unitario dela mesma, saida usa o custo medio do produto (saida nao guarda preco proprio).
+    # nota/serie/emissao/fornecedor so existem na entrada (saida nao tem nota fiscal propria)
+    produto = request.args.get("produto")
+    if not produto:
+        return jsonify({"erro": "produto obrigatorio"}), 400
+
+    condicoes_entrada, params_entrada, condicoes_saida, params_saida = _filtros_estoque_movimentacoes(request.args)
+
     sql = f"""
-        SELECT nome_pessoa, tipo_movimentacao, lote, armazem, data, quantidade, valor_unitario, subtotal FROM (
+        SELECT
+            nome_pessoa, tipo_movimentacao, lote, armazem, data, quantidade, valor_unitario, subtotal,
+            numero_nota, serie_nota, data_emissao, fornecedor
+        FROM (
             SELECT
                 pes.nome AS nome_pessoa,
                 tm.descricao AS tipo_movimentacao,
@@ -4118,7 +4145,11 @@ def api_estoque_movimentacoes():
                 to_char(ei._creation, 'DD-MM-YY HH24:MI') AS data,
                 ei.quantidade AS quantidade,
                 ei.custounitario AS valor_unitario,
-                (ei.quantidade * ei.custounitario) AS subtotal
+                (ei.quantidade * ei.custounitario) AS subtotal,
+                ec.notafiscal AS numero_nota,
+                ec.serienota AS serie_nota,
+                to_char(ec.emissaonota, 'DD-MM-YY') AS data_emissao,
+                pes.nome AS fornecedor
             FROM public.entradaitem ei
             JOIN public.entradacabecalho ec ON ec.entradacabecalho = ei.entradacabecalho
             JOIN public.estoque e ON e.estoque = ei.estoque
@@ -4140,7 +4171,11 @@ def api_estoque_movimentacoes():
                 to_char(si._creation, 'DD-MM-YY HH24:MI') AS data,
                 (-si.quantidade) AS quantidade,
                 et.customedio AS valor_unitario,
-                (-si.quantidade * et.customedio) AS subtotal
+                (-si.quantidade * et.customedio) AS subtotal,
+                NULL::varchar AS numero_nota,
+                NULL::varchar AS serie_nota,
+                NULL::text AS data_emissao,
+                NULL::text AS fornecedor
             FROM public.saidaitem si
             JOIN public.saidacabecalho sc ON sc.saidacabecalho = si.saidacabecalho
             JOIN public.estoque e ON e.estoque = si.estoque
@@ -4166,6 +4201,47 @@ def api_estoque_movimentacoes():
                 "estoque_atual": estoque_atual[0] if estoque_atual else None,
             }
         )
+    except Exception as erro:
+        return jsonify({"erro": str(erro)}), 500
+
+
+@app.route("/api/estoque_movimentacoes_periodo")
+def api_estoque_movimentacoes_periodo():
+    # primeira e ultima movimentacao (entrada ou saida) do produto, com o mesmo filtro de lote do
+    # relatorio - usado pra travar o calendario do formulario em "so o periodo que tem dado"
+    produto = request.args.get("produto")
+    if not produto:
+        return jsonify({"primeira": None, "ultima": None})
+
+    # so produto (+ lote, se informado) - sem data_inicio/data_fim aqui, o objetivo e descobrir o
+    # periodo que existe, nao filtrar dentro de um periodo ja escolhido
+    condicoes_entrada, params_entrada, condicoes_saida, params_saida = _filtros_estoque_movimentacoes({
+        "produto": produto, "lote": request.args.get("lote"),
+    })
+
+    sql = f"""
+        SELECT MIN(data_mov)::date AS primeira, MAX(data_mov)::date AS ultima FROM (
+            SELECT ei._creation AS data_mov
+            FROM public.entradaitem ei
+            JOIN public.estoque e ON e.estoque = ei.estoque
+            JOIN public.lote lt ON lt.lote = e.lote
+            WHERE {' AND '.join(condicoes_entrada)}
+
+            UNION ALL
+
+            SELECT si._creation AS data_mov
+            FROM public.saidaitem si
+            JOIN public.estoque e ON e.estoque = si.estoque
+            JOIN public.lote lt ON lt.lote = e.lote
+            WHERE {' AND '.join(condicoes_saida)}
+        ) datas
+    """
+    try:
+        linha = run_query(sql, params_entrada + params_saida)[0]
+        return jsonify({
+            "primeira": linha["primeira"].isoformat() if linha["primeira"] else None,
+            "ultima": linha["ultima"].isoformat() if linha["ultima"] else None,
+        })
     except Exception as erro:
         return jsonify({"erro": str(erro)}), 500
 

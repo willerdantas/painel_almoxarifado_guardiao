@@ -405,13 +405,10 @@
         trDetalhe.innerHTML = `<td colspan="${NUMERO_COLUNAS}">${montarFormularioMovimentacoes()}</td>`;
         linhaAcoes.after(trDetalhe);
 
-        const hoje = dataHojeISO();
-        const trintaDiasAtras = new Date();
-        trintaDiasAtras.setDate(trintaDiasAtras.getDate() - 30);
+        const filtroLoteAtual = document.getElementById("filtroLote").value.trim();
         const campoInicio = trDetalhe.querySelector(".campoMovDataInicio");
         const campoFim = trDetalhe.querySelector(".campoMovDataFim");
-        campoInicio.value = trintaDiasAtras.toISOString().slice(0, 10);
-        campoFim.value = hoje;
+        await ajustarCalendarioMovimentacoes(linhaProduto.dataset.produto, filtroLoteAtual, campoInicio, campoFim);
 
         trDetalhe.querySelector(".botaoGerarMovimentacoes").addEventListener("click", () => {
           const params = new URLSearchParams({
@@ -420,10 +417,34 @@
             cod_seplag: linhaProduto.dataset.codSeplag,
             cod_almox: linhaProduto.dataset.codAlmox,
           });
+          if (filtroLoteAtual) params.set("lote", filtroLoteAtual);
           if (campoInicio.value) params.set("data_inicio", campoInicio.value);
           if (campoFim.value) params.set("data_fim", campoFim.value);
           window.open(`/pages/estoque_movimentacoes.html?${params.toString()}`, "_blank");
         });
+      }
+    }
+
+    // trava o calendario do relatorio de movimentacoes so no periodo que de fato tem dado (primeira
+    // ate ultima movimentacao), respeitando o lote filtrado
+    async function ajustarCalendarioMovimentacoes(produto, lote, campoInicio, campoFim) {
+      try {
+        const params = new URLSearchParams({ produto });
+        if (lote) params.set("lote", lote);
+        const resp = await fetch(`/api/estoque_movimentacoes_periodo?${params.toString()}`);
+        const periodo = await resp.json();
+        if (periodo.primeira) {
+          campoInicio.min = periodo.primeira;
+          campoFim.min = periodo.primeira;
+          campoInicio.value = periodo.primeira;
+        }
+        if (periodo.ultima) {
+          campoInicio.max = periodo.ultima;
+          campoFim.max = periodo.ultima;
+          campoFim.value = periodo.ultima;
+        }
+      } catch (erro) {
+        // sem periodo nenhum, o calendario fica livre (sem min/max) - o relatorio ainda abre, so sem essa trava
       }
     }
 
