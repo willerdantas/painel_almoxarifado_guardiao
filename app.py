@@ -7634,7 +7634,7 @@ def api_planejamento_aquisicao_reaproveitar(planejamentoaquisicao):
         return jsonify({"erro": str(erro)}), 500
 
 
-def _gerar_pdf_planejamento_aquisicao(itens, filtros):
+def _gerar_pdf_planejamento_aquisicao(itens, filtros, meses=12):
     # mesma lista da tela (com as quantidades ajustadas) + os 4 cards. sem a descricao longa do
     # produto pra caber as colunas de valor numa pagina paisagem (mesmo corte do pdf de vencidos)
     linhas_tabela = []
@@ -7658,8 +7658,8 @@ def _gerar_pdf_planejamento_aquisicao(itens, filtros):
             _formatar_quantidade_pdf(quantidade),
             _formatar_moeda_pdf(valor_unitario),
             _formatar_moeda_pdf(quantidade * valor_unitario),
-            _formatar_quantidade_pdf(quantidade * 12),
-            _formatar_moeda_pdf(quantidade * 12 * valor_unitario),
+            _formatar_quantidade_pdf(quantidade * meses),
+            _formatar_moeda_pdf(quantidade * meses * valor_unitario),
         ])
 
     rotulos_filtro = [("classe", "Classe"), ("subgrupo", "Subgrupo"), ("armazem", "Armazém")]
@@ -7667,13 +7667,13 @@ def _gerar_pdf_planejamento_aquisicao(itens, filtros):
     linhas_cabecalho = [
         f"<b>Gerado em:</b> {datetime.datetime.now().strftime('%d/%m/%Y %H:%M:%S')}",
         f"<b>Filtros aplicados:</b> {' · '.join(descricao_filtros) if descricao_filtros else 'Nenhum (todos os itens dos armazéns do usuário)'}",
-        "<b>Qtde. Sugerida:</b> média mensal de consumo dos últimos 6 meses (ajustável na tela) · Anual = 12 × mensal",
+        f"<b>Qtde. Sugerida:</b> média mensal de consumo dos últimos 6 meses (ajustável na tela) · Projeção = {meses} × mensal",
     ]
     cards = [
         ("Número de Itens", f"{len(itens):,}".replace(",", ".")),
         ("Quantidade Total", _formatar_quantidade_pdf(total_quantidade)),
         ("Valor Total Mensal", _formatar_moeda_pdf(total_mensal)),
-        ("Valor Total Anual", _formatar_moeda_pdf(total_mensal * 12)),
+        (f"Valor Total ({meses} meses)", _formatar_moeda_pdf(total_mensal * meses)),
     ]
     return _montar_pdf_relatorio(
         "Planejamento de Aquisição",
@@ -7682,14 +7682,14 @@ def _gerar_pdf_planejamento_aquisicao(itens, filtros):
             "cabecalho_tabela": [
                 "Cód. Seplag", "Nome do Produto", "Classe", "Sub Grupo", "Apres.", "Consumo 6 Meses",
                 "Média Mensal", "Estoque Atual", "Qtde. Sugerida", "Valor Unitário", "Valor Mensal",
-                "Qtde. Anual", "Valor Anual",
+                f"Qtde. ({meses} meses)", f"Valor ({meses} meses)",
             ],
             "linhas_tabela": linhas_tabela,
             "largura_colunas": [1.6 * cm, 4.2 * cm, 2.2 * cm, 2.1 * cm, 1.3 * cm, 1.8 * cm, 1.8 * cm, 1.8 * cm,
                                 1.8 * cm, 1.9 * cm, 2.3 * cm, 1.9 * cm, 2.5 * cm],
             "linha_total": ["Total Geral", "", "", "", "", "", "", "", _formatar_quantidade_pdf(total_quantidade), "",
-                            _formatar_moeda_pdf(total_mensal), _formatar_quantidade_pdf(total_quantidade * 12),
-                            _formatar_moeda_pdf(total_mensal * 12)],
+                            _formatar_moeda_pdf(total_mensal), _formatar_quantidade_pdf(total_quantidade * meses),
+                            _formatar_moeda_pdf(total_mensal * meses)],
         }],
         cards=cards,
     )
@@ -7702,10 +7702,16 @@ def api_planejamento_aquisicao_exportar():
     dados = request.get_json(force=True)
     formato = dados.get("formato")
     itens = dados.get("itens") or []
+    try:
+        meses = int(dados.get("meses") or 12)
+    except (TypeError, ValueError):
+        meses = 12
+    if meses < 1:
+        meses = 12
     cabecalho = [
         "Cód. Seplag", "Nome do Produto", "Descrição", "Classe", "Sub Grupo",
         "Apresentação", "Consumo 6 Meses", "Média Mensal", "Estoque Atual", "Qtde. Sugerida",
-        "Valor Unitário", "Valor Mensal", "Qtde. Anual", "Valor Anual",
+        "Valor Unitário", "Valor Mensal", f"Qtde. ({meses} meses)", f"Valor ({meses} meses)",
     ]
     linhas = []
     for item in itens:
@@ -7714,7 +7720,7 @@ def api_planejamento_aquisicao_exportar():
             valor_unitario = float(item.get("valor_unitario") or 0)
         except (TypeError, ValueError):
             return jsonify({"erro": "Quantidade inválida"}), 400
-        # qtde. sugerida eh mensal - anual = 12x (mesma conta da tela)
+        # qtde. sugerida eh mensal - projetado = quantidade x meses escolhidos na tela
         linhas.append([
             item.get("cod_seplag") or "",
             item.get("nome_produto") or "", item.get("descricao_produto") or "", item.get("classe") or "",
@@ -7722,14 +7728,14 @@ def api_planejamento_aquisicao_exportar():
             _formatar_quantidade_pdf(item.get("consumo_6m")), _formatar_quantidade_pdf(item.get("media_mensal")),
             _formatar_quantidade_pdf(item.get("total_estoque")), _formatar_quantidade_pdf(quantidade),
             _formatar_moeda_pdf(valor_unitario), _formatar_moeda_pdf(quantidade * valor_unitario),
-            _formatar_quantidade_pdf(quantidade * 12), _formatar_moeda_pdf(quantidade * 12 * valor_unitario),
+            _formatar_quantidade_pdf(quantidade * meses), _formatar_moeda_pdf(quantidade * meses * valor_unitario),
         ])
 
     if formato == "pdf":
         if not REPORTLAB_DISPONIVEL:
             return jsonify({"erro": "Geração de PDF indisponível: biblioteca reportlab não instalada no servidor."}), 500
         return Response(
-            _gerar_pdf_planejamento_aquisicao(itens, dados.get("filtros") or {}),
+            _gerar_pdf_planejamento_aquisicao(itens, dados.get("filtros") or {}, meses),
             mimetype="application/pdf",
             headers={"Content-Disposition": "attachment; filename=planejamento_aquisicao.pdf"},
         )

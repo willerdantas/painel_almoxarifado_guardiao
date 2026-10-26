@@ -43,6 +43,11 @@
             </select>
           </div>
 
+          <div class="campo-filtro campo-curto">
+            <label for="mesesProjecao">Projeção (meses)</label>
+            <input type="number" id="mesesProjecao" min="1" step="1" value="12" />
+          </div>
+
           <div class="campo-filtro campo-acao">
             <div class="grupo-botoes-filtro">
               <button type="submit" class="botao-filtrar" id="botaoGerar">Gerar</button>
@@ -67,7 +72,7 @@
         </div>
         <div class="cartao card-painel">
           <span class="contagem-numero" id="cardValorTotalAnual">R$ 0,00</span>
-          <span class="contagem-rotulo">Valor Total Anual</span>
+          <span class="contagem-rotulo" id="rotuloValorTotalAnual">Valor Total (12 meses)</span>
         </div>
       </div>
 
@@ -150,6 +155,7 @@
           classe: document.getElementById("filtroClasse").value,
           subgrupo: document.getElementById("filtroSubgrupo").value,
           armazem: document.getElementById("filtroArmazem").value,
+          meses: mesesProjecao(),
           itens,
         }));
       } catch (e) {
@@ -177,6 +183,7 @@
       document.getElementById("filtroClasse").value = rascunho.classe || "";
       document.getElementById("filtroSubgrupo").value = rascunho.subgrupo || "";
       if (rascunho.armazem) document.getElementById("filtroArmazem").value = rascunho.armazem;
+      if (rascunho.meses > 0) document.getElementById("mesesProjecao").value = rascunho.meses;
       itens = rascunho.itens;
       return true;
     }
@@ -185,14 +192,22 @@
       return Math.ceil(Number(item.media_mensal) || 0);
     }
 
-    // qtde. sugerida eh mensal (vem da media mensal) - anual = 12x
+    // quantos meses pra frente o planejamento projeta (campo "Projeção (meses)") - padrao 12.
+    // numero invalido/vazio/menor que 1 cai de volta pro padrao
+    function mesesProjecao() {
+      const valor = parseInt(document.getElementById("mesesProjecao").value, 10);
+      return valor > 0 ? valor : 12;
+    }
+
+    // qtde. sugerida eh mensal (vem da media mensal) - projetado = quantidade x meses escolhidos
     function valoresItem(item) {
       const quantidade = Number(item.quantidade) || 0;
       const valorUnitario = Number(item.valor_unitario) || 0;
+      const meses = mesesProjecao();
       return {
         valorMensal: quantidade * valorUnitario,
-        quantidadeAnual: quantidade * 12,
-        valorAnual: quantidade * 12 * valorUnitario,
+        quantidadeProjetada: quantidade * meses,
+        valorProjetado: quantidade * meses * valorUnitario,
       };
     }
 
@@ -200,8 +215,8 @@
       const valores = valoresItem(item);
       return `
           <td class="celula-valor-mensal">${formatarMoeda(valores.valorMensal)}</td>
-          <td class="celula-qtde-anual">${formatarQuantidade(valores.quantidadeAnual)}</td>
-          <td class="celula-valor-anual">${formatarMoeda(valores.valorAnual)}</td>`;
+          <td class="celula-qtde-anual">${formatarQuantidade(valores.quantidadeProjetada)}</td>
+          <td class="celula-valor-anual">${formatarMoeda(valores.valorProjetado)}</td>`;
     }
 
     function montarQueryFiltros() {
@@ -218,12 +233,14 @@
 
     // ---- cards ----
     function atualizarTotais() {
+      const meses = mesesProjecao();
       const quantidadeTotal = itens.reduce((soma, item) => soma + (Number(item.quantidade) || 0), 0);
       const valorTotal = itens.reduce((soma, item) => soma + (Number(item.quantidade) || 0) * (Number(item.valor_unitario) || 0), 0);
       document.getElementById("cardNumeroItens").textContent = itens.length.toLocaleString("pt-BR");
       document.getElementById("cardQuantidadeTotal").textContent = formatarQuantidade(quantidadeTotal);
       document.getElementById("cardValorTotal").textContent = formatarMoeda(valorTotal);
-      document.getElementById("cardValorTotalAnual").textContent = formatarMoeda(valorTotal * 12);
+      document.getElementById("cardValorTotalAnual").textContent = formatarMoeda(valorTotal * meses);
+      document.getElementById("rotuloValorTotalAnual").textContent = `Valor Total (${meses} ${meses === 1 ? "mês" : "meses"})`;
       document.getElementById("contadorItens").textContent = itens.length.toLocaleString("pt-BR");
       // chamada em todo caminho que muda "itens" (Gerar, Limpar, Inserir, Remover, editar
       // quantidade/valor na tabela) - um unico ponto garante que o rascunho nunca fica desatualizado
@@ -311,8 +328,8 @@
                 <th>Qtde. Sugerida</th>
                 <th>Valor Unitário</th>
                 <th>Valor Mensal</th>
-                <th>Qtde. Anual</th>
-                <th>Valor Anual</th>
+                <th>Qtde. (${mesesProjecao()} meses)</th>
+                <th>Valor (${mesesProjecao()} meses)</th>
                 <th></th>
               </tr>
             </thead>
@@ -327,8 +344,8 @@
         const atualizarLinha = () => {
           const valores = valoresItem(item);
           linha.querySelector(".celula-valor-mensal").textContent = formatarMoeda(valores.valorMensal);
-          linha.querySelector(".celula-qtde-anual").textContent = formatarQuantidade(valores.quantidadeAnual);
-          linha.querySelector(".celula-valor-anual").textContent = formatarMoeda(valores.valorAnual);
+          linha.querySelector(".celula-qtde-anual").textContent = formatarQuantidade(valores.quantidadeProjetada);
+          linha.querySelector(".celula-valor-anual").textContent = formatarMoeda(valores.valorProjetado);
           atualizarTotais();
         };
         linha.querySelector(".campo-quantidade-planejamento").addEventListener("input", (ev) => {
@@ -514,6 +531,7 @@
           body: JSON.stringify({
             formato,
             itens,
+            meses: mesesProjecao(),
             // so pro cabecalho do pdf ("Filtros aplicados")
             filtros: Object.fromEntries(montarQueryFiltros()),
           }),
@@ -594,6 +612,11 @@
 
     document.addEventListener("click", (ev) => {
       if (!ev.target.closest(".campo-autocompletar")) esconderTodasSugestoes();
+    });
+
+    // mudou a projecao (meses) - reconstroi a tabela (cabecalho e colunas calculadas) e os cards
+    document.getElementById("mesesProjecao").addEventListener("input", () => {
+      if (itens.length) renderizarItens();
     });
 
     // so restaura o rascunho depois do <select> de armazem estar populado (senao o value salvo
