@@ -3123,29 +3123,28 @@ def api_produtos_lotes():
 
 @app.route("/api/produtos_notas")
 def api_produtos_notas():
-    # nao ha FK direta lote->nota, entao seguimos a cadeia de movimentacao:
-    # lote -> estoque -> entradaitem -> entradacabecalho, e casamos com notacabecalho
-    # batendo pessoa (via fornecedor) + notafiscal + serienota
+    # lote -> estoque -> entradaitem -> entradacabecalho, que ja tem nota/serie/emissao/observacao
+    # da propria entrada. Antes passava por um JOIN extra com notacabecalho (casando
+    # fornecedor+notafiscal+serienota) pra pegar esses mesmos campos - so que a grande maioria das
+    # entradas nao tem notacabecalho correspondente (so ~11% batia, conferido direto no banco), e a
+    # tela ficava mostrando "nenhuma nota fiscal encontrada" mesmo quando entradacabecalho tinha o
+    # numero da nota. Lendo direto de entradacabecalho (mesma fonte do relatorio de Movimentacoes,
+    # que sempre mostrou certo) resolve isso.
     lote_id = request.args.get("lote")
     if not lote_id:
         return jsonify([])
 
     sql = """
         SELECT DISTINCT
-            nc.notafiscal AS numero_nota,
-            nc.serienota AS serie,
-            to_char(nc.emissaonota, 'DD-MM-YY') AS data_emissao,
-            nc.observacao AS observacao,
-            nc.emissaonota AS ordenacao
+            ec.notafiscal AS numero_nota,
+            ec.serienota AS serie,
+            to_char(ec.emissaonota, 'DD-MM-YY') AS data_emissao,
+            ec.observacao AS observacao,
+            ec.emissaonota AS ordenacao
         FROM public.estoque e
         JOIN public.entradaitem ei ON ei.estoque = e.estoque
         JOIN public.entradacabecalho ec ON ec.entradacabecalho = ei.entradacabecalho
-        JOIN public.fornecedor forn ON forn.pessoa = ec.pessoa
-        JOIN public.notacabecalho nc
-            ON nc.fornecedor = forn.fornecedor
-           AND nc.notafiscal = ec.notafiscal
-           AND nc.serienota = ec.serienota
-        WHERE e.lote = %s
+        WHERE e.lote = %s AND COALESCE(TRIM(ec.notafiscal), '') <> ''
         ORDER BY ordenacao DESC
     """
     return _consulta_generica(sql, [lote_id])
