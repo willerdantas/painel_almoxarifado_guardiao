@@ -501,6 +501,13 @@ body {
   background: var(--branco);
 }
 
+/* campo preenchido automaticamente (ex.: Nº Processo/Empenho que ja vem do Guardiao) - visual
+   diferente do campo editavel, mesmo sem ficar cinza/apagado como um campo desabilitado de verdade */
+.campo-filtro input[readonly] {
+  background: var(--cinza-claro);
+  cursor: not-allowed;
+}
+
 .campo-acao {
   justify-content: flex-end;
   flex: 0 0 auto;

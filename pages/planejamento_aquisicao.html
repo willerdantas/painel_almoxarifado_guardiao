@@ -116,6 +116,10 @@
               <label for="buscaProduto">Pesquisar produto (Cód. Seplag ou nome)</label>
               <input type="text" id="buscaProduto" placeholder="Ex.: 371891 ou Agulha" autocomplete="off" />
             </div>
+            <div class="campo-filtro campo-curto">
+              <label for="mesesProjecaoInserir">Projeção (meses)</label>
+              <input type="number" id="mesesProjecaoInserir" min="1" step="1" value="12" />
+            </div>
             <div class="campo-filtro campo-acao">
               <div class="grupo-botoes-filtro">
                 <button type="submit" class="botao-filtrar">Pesquisar</button>
@@ -183,7 +187,10 @@
       document.getElementById("filtroClasse").value = rascunho.classe || "";
       document.getElementById("filtroSubgrupo").value = rascunho.subgrupo || "";
       if (rascunho.armazem) document.getElementById("filtroArmazem").value = rascunho.armazem;
-      if (rascunho.meses > 0) document.getElementById("mesesProjecao").value = rascunho.meses;
+      if (rascunho.meses > 0) {
+        document.getElementById("mesesProjecao").value = rascunho.meses;
+        document.getElementById("mesesProjecaoInserir").value = rascunho.meses;
+      }
       itens = rascunho.itens;
       return true;
     }
@@ -614,10 +621,17 @@
       if (!ev.target.closest(".campo-autocompletar")) esconderTodasSugestoes();
     });
 
-    // mudou a projecao (meses) - reconstroi a tabela (cabecalho e colunas calculadas) e os cards
-    document.getElementById("mesesProjecao").addEventListener("input", () => {
+    // campo "Projeção (meses)" existe duplicado (filtros do topo + formulario de Inserir Itens) -
+    // os dois sempre mostram o mesmo numero; mudar um atualiza o outro e reconstroi a tabela
+    // (cabecalho e colunas calculadas) e os cards
+    function sincronizarMesesProjecao(origem) {
+      const valor = origem.value;
+      document.getElementById("mesesProjecao").value = valor;
+      document.getElementById("mesesProjecaoInserir").value = valor;
       if (itens.length) renderizarItens();
-    });
+    }
+    document.getElementById("mesesProjecao").addEventListener("input", (ev) => sincronizarMesesProjecao(ev.target));
+    document.getElementById("mesesProjecaoInserir").addEventListener("input", (ev) => sincronizarMesesProjecao(ev.target));
 
     // so restaura o rascunho depois do <select> de armazem estar populado (senao o value salvo
     // nao acha a <option> correspondente e fica vazio)

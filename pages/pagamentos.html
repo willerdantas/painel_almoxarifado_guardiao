@@ -500,7 +500,8 @@
               </div>
               <div class="campo-filtro campo-curto">
                 <label>Nº Processo</label>
-                <input type="text" name="numero_processo" value="${escaparHtml(processo.numero_processo)}" ${obrigatorio(camposObrigatorios)} />
+                <input type="text" name="numero_processo" value="${escaparHtml(processo.numero_processo)}"
+                  ${obrigatorio(camposObrigatorios)} ${processo.numero_processo_guardiao ? 'readonly title="Preenchido automaticamente pelo Guardião"' : ""} />
               </div>
               <div class="campo-filtro campo-curto">
                 <label>Prioridade</label>
@@ -511,7 +512,8 @@
               ${mostrarEmpenho ? `
               <div class="campo-filtro campo-curto">
                 <label>Nº Empenho</label>
-                <input type="text" name="numero_empenho" value="${escaparHtml(processo.numero_empenho)}" ${obrigatorio(empenhoObrigatorio)} />
+                <input type="text" name="numero_empenho" value="${escaparHtml(processo.numero_empenho)}"
+                  ${obrigatorio(empenhoObrigatorio)} ${processo.numero_empenho_guardiao ? 'readonly title="Preenchido automaticamente pelo Guardião"' : ""} />
               </div>
               <div class="campo-filtro campo-curto">
                 <label>Data de Envio do Empenho</label>

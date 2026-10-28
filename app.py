@@ -4763,8 +4763,11 @@ SQL_SITUACAO_PAGAMENTO = """
     CASE
         WHEN pp.situacao_final = 'P' THEN 'pago'
         WHEN pp.situacao_final = 'C' THEN 'cancelado'
-        WHEN COALESCE(TRIM(pp.numero_empenho), '') <> '' THEN 'empenhado'
-        WHEN COALESCE(TRIM(pp.numero_processo), '') <> '' THEN 'enviado_financeiro'
+        -- cancelado no proprio Guardiao (statusentrega 'N' + statusdestaque 'D' = dispensado),
+        -- independente de ter sido marcado manualmente aqui - confirmado com o usuario
+        WHEN d.statusentrega = 'N' AND d.statusdestaque = 'D' THEN 'cancelado'
+        WHEN COALESCE(TRIM(d.numeroempenho), TRIM(pp.numero_empenho), '') <> '' THEN 'empenhado'
+        WHEN COALESCE(TRIM(d.numeroprocesso), TRIM(pp.numero_processo), '') <> '' THEN 'enviado_financeiro'
         ELSE 'a_empenhar'
     END
 """
@@ -4878,10 +4881,10 @@ def _filtros_pagamentos(args):
         condicoes.append("d.pedidodestaque::text = %s")
         params.append(args["ordem_compra"].strip())
     if args.get("numero_processo"):
-        condicoes.append("pp.numero_processo ILIKE %s")
+        condicoes.append("COALESCE(NULLIF(TRIM(d.numeroprocesso), ''), pp.numero_processo) ILIKE %s")
         params.append(f"%{args['numero_processo']}%")
     if args.get("numero_empenho"):
-        condicoes.append("pp.numero_empenho ILIKE %s")
+        condicoes.append("COALESCE(NULLIF(TRIM(d.numeroempenho), ''), pp.numero_empenho) ILIKE %s")
         params.append(f"%{args['numero_empenho']}%")
     if args.get("prontuario"):
         condicoes.append("""
@@ -4912,12 +4915,18 @@ def _filtros_pagamentos(args):
 # preenchido na tela
 SQL_BASE_PAGAMENTOS = f"""
     WITH d AS (
-        -- uma ordem de compra por linha de pedidodestaque (produto destacado)
+        -- uma ordem de compra por linha de pedidodestaque (produto destacado). numeroprocesso e
+        -- numeroempenho vem do proprio Guardiao (preenchidos la, quando preenchidos) - tem
+        -- prioridade sobre o que foi digitado manualmente em processopagamento (ver COALESCE abaixo)
         SELECT
             pd.pedidodestaque,
             pi.pedidocabecalho,
             pd.datadestaque AS data_destaque,
-            COALESCE(pd.valortotal, pd.quantidade * pd.valorunitario) AS valor_total
+            COALESCE(pd.valortotal, pd.quantidade * pd.valorunitario) AS valor_total,
+            pd.numeroprocesso,
+            pd.numeroempenho,
+            pd.statusentrega,
+            pd.statusdestaque
         FROM public.pedidodestaque pd
         JOIN public.pedidoitem pi ON pi.pedidoitem = pd.pedidoitem
         WHERE pd.datadestaque >= %s
@@ -4934,9 +4943,11 @@ SQL_BASE_PAGAMENTOS = f"""
         tap.nome AS tipo_aquisicao,
         pp.areavinculada,
         av.nome AS area_vinculada,
-        pp.numero_processo,
+        COALESCE(NULLIF(TRIM(d.numeroprocesso), ''), pp.numero_processo) AS numero_processo,
+        (COALESCE(TRIM(d.numeroprocesso), '') <> '') AS numero_processo_guardiao,
         pp.prioridade,
-        pp.numero_empenho,
+        COALESCE(NULLIF(TRIM(d.numeroempenho), ''), pp.numero_empenho) AS numero_empenho,
+        (COALESCE(TRIM(d.numeroempenho), '') <> '') AS numero_empenho_guardiao,
         pp.data_envio_empenho,
         pp.usuario AS atualizado_por,
         pp._update AS atualizado_em,
@@ -5509,7 +5520,10 @@ def api_pagar_pagamento(pedidodestaque):
         if not _destaque_existe(pedidodestaque):
             return jsonify({"ok": False, "msg": "Destaque não encontrado"}), 404
         atual = run_query("""
-            SELECT numero_empenho FROM sist_logistica.processopagamento WHERE pedidodestaque = %s
+            SELECT COALESCE(NULLIF(TRIM(pd.numeroempenho), ''), pp.numero_empenho) AS numero_empenho
+            FROM public.pedidodestaque pd
+            LEFT JOIN sist_logistica.processopagamento pp ON pp.pedidodestaque = pd.pedidodestaque
+            WHERE pd.pedidodestaque = %s
         """, [pedidodestaque])
         if not atual or not (atual[0]["numero_empenho"] or "").strip():
             return jsonify({"ok": False, "msg": "Preencha o número do empenho (Editar) antes de marcar como pago"}), 400
