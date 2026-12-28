@@ -23,7 +23,7 @@ try:
     from reportlab.lib.pagesizes import A4, landscape
     from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
     from reportlab.lib.units import cm
-    from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, PageBreak
+    from reportlab.platypus import SimpleDocTemplate, Table, LongTable, TableStyle, Paragraph, Spacer, PageBreak
 
     REPORTLAB_DISPONIVEL = True
 except ImportError:
@@ -1900,12 +1900,6 @@ def _montar_cabecalho_pdf_consumo(args):
     ]
 
 
-# uma Table so do reportlab com milhares de linhas trava (LayoutError) quando ela precisa se
-# dividir em muitas paginas - por isso os dados viram varias Tables menores (um flowable por
-# bloco), cada uma com seu proprio cabecalho repetido
-LINHAS_POR_BLOCO_PDF = 40
-
-
 def _montar_pdf_relatorio(titulo, linhas_cabecalho, blocos, cards=None):
     # builder generico pra um pdf de 1+ tabelas (cabecalho de texto + N tabelas em paisagem, cada
     # uma com subtitulo opcional) - usado pelos relatorios de consumo e vencidos.
@@ -1961,42 +1955,37 @@ def _montar_pdf_relatorio(titulo, linhas_cabecalho, blocos, cards=None):
         elementos.append(tabela_cards)
         elementos.append(Spacer(1, 16))
 
-    # cada pedaco (chunk de LINHAS_POR_BLOCO_PDF linhas) e cada novo bloco (ex.: "Produtos do
-    # Hospital" depois de "Produtos do CD") comeca em pagina nova - sem isso, o fim de um pedaco
-    # e o cabecalho colorido do pedaco/bloco seguinte podiam cair na mesma pagina, dando a
-    # impressao de "dois cabecalhos" numa pagina so
-    primeira_unidade = True
+    # cada bloco vira uma LongTable so, com o cabecalho repetido (repeatRows) em toda pagina nova -
+    # antes os dados eram cortados em pedacos fixos de 40 linhas, cada um comecando em pagina nova:
+    # com descricao curta 40 linhas ocupavam meia pagina (resto em branco), com descricao longa
+    # passavam de uma pagina e sobrava uma "pontinha" na seguinte. LongTable divide entre paginas
+    # sem recalcular a altura de todas as linhas restantes a cada quebra (o que deixava a Table
+    # comum lenta com milhares de linhas). linha mais alta que a pagina continua impossivel de
+    # dividir - por isso a descricao vem truncada (_truncar_descricao_pdf). bloco novo com
+    # subtitulo (ex.: "Produtos do Hospital" depois de "Produtos do CD") comeca em pagina nova
+    primeiro_bloco = True
 
     for bloco in blocos:
         if bloco.get("subtitulo"):
-            if not primeira_unidade:
+            if not primeiro_bloco:
                 elementos.append(PageBreak())
             elementos.append(Paragraph(bloco["subtitulo"], estilo_subtitulo))
-            primeira_unidade = False
+        primeiro_bloco = False
 
         cabecalho_formatado = [Paragraph(str(c), estilo_cabecalho_tabela) for c in bloco["cabecalho_tabela"]]
         largura_colunas = bloco["largura_colunas"]
-        pedacos = [
-            bloco["linhas_tabela"][i : i + LINHAS_POR_BLOCO_PDF] for i in range(0, len(bloco["linhas_tabela"]), LINHAS_POR_BLOCO_PDF)
+        corpo_formatado = [[Paragraph(str(valor), estilo_celula) for valor in linha] for linha in bloco["linhas_tabela"]]
+        dados_bloco = [cabecalho_formatado] + corpo_formatado
+        tabela = LongTable(dados_bloco, colWidths=largura_colunas, repeatRows=1)
+        estilo_tabela = [
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1c2b3a")),
+            ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#d7dde3")),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
         ]
-
-        for indice_pedaco, pedaco in enumerate(pedacos or [[]]):
-            if not primeira_unidade and indice_pedaco > 0:
-                elementos.append(PageBreak())
-            primeira_unidade = False
-
-            corpo_formatado = [[Paragraph(str(valor), estilo_celula) for valor in linha] for linha in pedaco]
-            dados_bloco = [cabecalho_formatado] + corpo_formatado
-            tabela = Table(dados_bloco, colWidths=largura_colunas, repeatRows=1)
-            estilo_tabela = [
-                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1c2b3a")),
-                ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#d7dde3")),
-                ("VALIGN", (0, 0), (-1, -1), "TOP"),
-            ]
-            if len(dados_bloco) > 1:
-                estilo_tabela.append(("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f2f2f2")]))
-            tabela.setStyle(TableStyle(estilo_tabela))
-            elementos.append(tabela)
+        if len(dados_bloco) > 1:
+            estilo_tabela.append(("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f2f2f2")]))
+        tabela.setStyle(TableStyle(estilo_tabela))
+        elementos.append(tabela)
 
         if bloco.get("linha_total"):
             linha_total_formatada = [[Paragraph(f"<b>{valor}</b>", estilo_celula) for valor in bloco["linha_total"]]]
@@ -3565,11 +3554,45 @@ def api_vencidos_lotes():
     return _consulta_generica(sql, params_completo)
 
 
-def _filtros_estoque(args):
+# saldo de cada linha de estoque (lote x armazem) no fim de um dia passado. nao existe snapshot, e
+# reconstruir PRA FRENTE (soma de entradas - saidas desde sempre) nao fecha: inventario (diario
+# tipo 'I', contagem absoluta) nao passa por entradaitem/saidaitem, e houve zeramento em massa
+# direto no banco (estoque._update 2025-12-11) sem movimento nenhum - a regressao antiga mostrava
+# no armazem produto que ja tinha saido dele (ex.: 781 produtos a mais no ALMOXARIFADO CENTRAL).
+# por isso reconstroi PRA TRAS, a partir de um saldo conhecido: o primeiro inventario depois da
+# data (se houver) ou o estoque atual (estoque.quantidade), desfazendo os movimentos (diario E/S)
+# entre a data e esse ponto. exato pra datas depois do zeramento de 2025-12-11 (99,6% dos
+# inventarios batem); antes dele, quem nao teve inventario no meio continua aproximado.
+# dois %s, ambos a data da posicao
+SQL_SALDO_ESTOQUE_NA_DATA = """
+    WITH ancora AS (
+        SELECT DISTINCT ON (d.estoque) d.estoque, d.diario, d._creation, d.quantidade
+        FROM public.diario d
+        WHERE d.tipo = 'I' AND d._creation >= (%s::date + 1)
+        ORDER BY d.estoque, d._creation, d.diario
+    ),
+    movimento_depois AS (
+        SELECT d.estoque, SUM(CASE WHEN d.tipo = 'E' THEN d.quantidade ELSE -d.quantidade END) AS delta
+        FROM public.diario d
+        LEFT JOIN ancora a ON a.estoque = d.estoque
+        WHERE d.tipo IN ('E', 'S') AND d._creation >= (%s::date + 1)
+          AND (a.estoque IS NULL OR (d._creation, d.diario) < (a._creation, a.diario))
+        GROUP BY d.estoque
+    )
+    SELECT e.estoque, COALESCE(a.quantidade, e.quantidade) - COALESCE(m.delta, 0) AS quantidade
+    FROM public.estoque e
+    LEFT JOIN ancora a ON a.estoque = e.estoque
+    LEFT JOIN movimento_depois m ON m.estoque = e.estoque
+"""
+
+
+def _filtros_estoque(args, data_posicao=None):
     # monta o WHERE/FROM comuns a /api/estoque (paginado) e ao relatorio de posicao de estoque
     # (pdf, sem paginacao) - so lista quem tem estoque > 0 (soma de todos os lotes, sem separar
     # por lote). origem do lote: "cd" = fornecedor 13276609 (CENTRO DE DISTRIBUICAO SESA / C.D
-    # SESA), "hospital" = qualquer outro fornecedor (ou sem fornecedor)
+    # SESA), "hospital" = qualquer outro fornecedor (ou sem fornecedor). data_posicao (dia
+    # passado, "AAAA-MM-DD"): quantidade vem de SQL_SALDO_ESTOQUE_NA_DATA em vez do saldo atual -
+    # mesmos filtros (inclusive armazem) nos dois casos
     cod_seplag = args.get("cod_seplag")
     cod_almox = args.get("cod_almox")
     cod_produto = args.get("cod_produto")
@@ -3621,7 +3644,16 @@ def _filtros_estoque(args):
     # o lote fisico (estoque.armazem) por acaso esta - a quantidade exibida/somada continua vindo do
     # lote (precisa disso pra manter a quebra CD/Hospital, que so existe no nivel de lote/fornecedor)
     filtro_armazem_usuario, params_armazem = _fragmento_filtro_armazem("ea.armazem", usuario_logado, armazem)
-    params_completo = params_armazem + params
+
+    if data_posicao:
+        join_saldo = f"JOIN ({SQL_SALDO_ESTOQUE_NA_DATA}) saldo ON saldo.estoque = e.estoque"
+        coluna_quantidade = "saldo.quantidade"
+        params_saldo = [data_posicao, data_posicao]
+    else:
+        join_saldo = ""
+        coluna_quantidade = "e.quantidade"
+        params_saldo = []
+    params_completo = params_saldo + params_armazem + params
 
     filtro_origem = ""
     if origem == "cd":
@@ -3632,15 +3664,16 @@ def _filtros_estoque(args):
     base_from = f"""
         FROM public.produto p
         JOIN (
-            SELECT lt.produto, SUM(e.quantidade) AS total
+            SELECT lt.produto, SUM({coluna_quantidade}) AS total
             FROM public.lote lt
             JOIN public.estoque e ON e.lote = lt.lote
             JOIN public.estoquearmazem ea ON ea.produto = lt.produto AND ea.armazem = e.armazem
+            {join_saldo}
             WHERE 1=1
             {filtro_armazem_usuario}
             {filtro_origem}
             GROUP BY lt.produto
-            HAVING SUM(e.quantidade) > 0
+            HAVING SUM({coluna_quantidade}) > 0
         ) est ON est.produto = p.produto
         LEFT JOIN public.classe c ON p.classe = c.classe
         LEFT JOIN public.subgrupo sg ON c.subgrupo = sg.subgrupo
@@ -3756,11 +3789,12 @@ def api_estoque_valor_total():
     return jsonify({"valor_total": float(resultado["valor_total"] or 0)})
 
 
-def _dados_estoque_sem_paginacao(args, origem):
+def _dados_estoque_sem_paginacao(args, origem, data_posicao=None):
     # mesma consulta de /api/estoque, sem paginar - usado no relatorio de posicao de estoque
-    # (pdf), que precisa da lista inteira de uma vez, sempre com origem fixa (cd ou hospital)
+    # (pdf), que precisa da lista inteira de uma vez, sempre com origem fixa (cd ou hospital).
+    # data_posicao: ver _filtros_estoque
     args_com_origem = {**args.to_dict(), "origem": origem}
-    base_from, params = _filtros_estoque(args_com_origem)
+    base_from, params = _filtros_estoque(args_com_origem, data_posicao)
     sql = f"""
         SELECT
             p.codigoreferencia AS cod_seplag,
@@ -3775,111 +3809,6 @@ def _dados_estoque_sem_paginacao(args, origem):
         ORDER BY p.nome
     """
     return run_query(sql, params)
-
-
-def _dados_estoque_posicao_historica(args, origem, data_posicao):
-    # posicao de estoque numa data passada: nao existe tabela de historico/snapshot, entao o
-    # saldo eh reconstruido via regressao - soma de tudo que entrou (entradaitem) menos tudo que
-    # saiu (saidaitem) ate aquela data, por produto. essa regressao NAO fecha 100% com o estoque
-    # atual (tem baixa/perda/ajuste que nao passa por entradaitem nem saidaitem), por isso so eh
-    # usada pra datas passadas - pra hoje usa _dados_estoque_sem_paginacao (estoque.quantidade,
-    # que reflete esses ajustes e eh o numero realmente certo)
-    cod_seplag = args.get("cod_seplag")
-    cod_almox = args.get("cod_almox")
-    cod_produto = args.get("cod_produto")
-    nome_produto = args.get("nome_produto")
-    descricao = args.get("descricao")
-    lote = args.get("lote")
-    subgrupo = args.get("subgrupo")
-    armazem = args.get("armazem")
-    usuario_logado = _usuario_para_filtro_armazem(_usuario_sessao())
-
-    filtro_origem = ""
-    if origem == "cd":
-        filtro_origem = "AND lt.fornecedor = 13276609"
-    elif origem == "hospital":
-        filtro_origem = "AND (lt.fornecedor IS NULL OR lt.fornecedor <> 13276609)"
-
-    filtro_lote = ""
-    params_lote = []
-    if lote:
-        filtro_lote = "AND lt.lotefornecedor ILIKE %s"
-        params_lote = [f"%{lote}%"]
-
-    filtro_armazem_entrada, params_armazem_entrada = _fragmento_filtro_armazem("ec.armazem", usuario_logado, armazem)
-    filtro_armazem_saida, params_armazem_saida = _fragmento_filtro_armazem("sc.armazem", usuario_logado, armazem)
-
-    params_movimentos = (
-        [data_posicao] + params_lote + params_armazem_entrada
-        + [data_posicao] + params_lote + params_armazem_saida
-    )
-
-    condicoes = []
-    params_where = []
-    if cod_seplag:
-        condicoes.append("p.codigoreferencia ILIKE %s")
-        params_where.append(f"%{cod_seplag}%")
-    if cod_almox:
-        condicoes.append("p.codigo ILIKE %s")
-        params_where.append(f"%{cod_almox}%")
-    if cod_produto:
-        condicoes.append("p.produto::text ILIKE %s")
-        params_where.append(f"%{cod_produto}%")
-    if nome_produto:
-        condicoes.append("p.nome ILIKE %s")
-        params_where.append(f"%{nome_produto}%")
-    if descricao:
-        condicoes.append("p.descricao ILIKE %s")
-        params_where.append(f"%{descricao}%")
-    if subgrupo:
-        condicoes.append("sg.descricao ILIKE %s")
-        params_where.append(f"%{subgrupo}%")
-    where = f"WHERE {' AND '.join(condicoes)}" if condicoes else ""
-
-    sql = f"""
-        WITH movimentos AS (
-            SELECT lt.produto AS produto, ei.quantidade AS qtd
-            FROM public.entradaitem ei
-            JOIN public.entradacabecalho ec ON ec.entradacabecalho = ei.entradacabecalho
-            JOIN public.estoque e ON e.estoque = ei.estoque
-            JOIN public.lote lt ON lt.lote = e.lote
-            WHERE ei._creation < (%s::date + INTERVAL '1 day')
-            {filtro_origem}
-            {filtro_lote}
-            {filtro_armazem_entrada}
-
-            UNION ALL
-
-            SELECT lt.produto AS produto, (-si.quantidade) AS qtd
-            FROM public.saidaitem si
-            JOIN public.saidacabecalho sc ON sc.saidacabecalho = si.saidacabecalho
-            JOIN public.estoque e ON e.estoque = si.estoque
-            JOIN public.lote lt ON lt.lote = e.lote
-            WHERE si._creation < (%s::date + INTERVAL '1 day')
-            {filtro_origem}
-            {filtro_lote}
-            {filtro_armazem_saida}
-        )
-        SELECT
-            p.codigoreferencia AS cod_seplag,
-            p.codigo AS cod_almox,
-            p.produto AS cod_produto,
-            p.nome AS nome_produto,
-            p.descricao AS descricao_produto,
-            SUM(mov.qtd) AS total_estoque,
-            et.customedio AS custo_medio,
-            (SUM(mov.qtd) * et.customedio) AS valor_total
-        FROM movimentos mov
-        JOIN public.produto p ON p.produto = mov.produto
-        LEFT JOIN public.classe c ON p.classe = c.classe
-        LEFT JOIN public.subgrupo sg ON c.subgrupo = sg.subgrupo
-        LEFT JOIN public.estoquetotal et ON et.produto = p.produto
-        {where}
-        GROUP BY p.produto, p.nome, p.descricao, p.codigoreferencia, p.codigo, et.customedio
-        HAVING SUM(mov.qtd) > 0
-        ORDER BY p.nome
-    """
-    return run_query(sql, params_movimentos + params_where)
 
 
 def _montar_cabecalho_pdf_estoque(args, data_posicao=None):
@@ -3942,15 +3871,11 @@ def _gerar_pdf_estoque_posicao(args, data_posicao, hoje):
     # posicao de estoque: quantidade que tinha em estoque de cada produto numa data (hoje por
     # padrao), somada entre todos os lotes (sem separar por lote), dividida em dois blocos -
     # produto do CD e produto do hospital (mesmo criterio de origem usado no resto da tela de
-    # estoque). pra hoje usa o estoque atual (rapido e exato); pra data passada usa a regressao
-    # por entradas/saidas (ver _dados_estoque_posicao_historica - nao fecha 100% com o real, mas
-    # foi a decisao de produto pra esse caso)
-    if data_posicao == hoje:
-        produtos_cd = _dados_estoque_sem_paginacao(args, "cd")
-        produtos_hospital = _dados_estoque_sem_paginacao(args, "hospital")
-    else:
-        produtos_cd = _dados_estoque_posicao_historica(args, "cd", data_posicao)
-        produtos_hospital = _dados_estoque_posicao_historica(args, "hospital", data_posicao)
+    # estoque). pra hoje usa o estoque atual; pra data passada reconstroi o saldo a partir dele
+    # (ver SQL_SALDO_ESTOQUE_NA_DATA) - mesmos filtros nos dois casos
+    data_historica = None if data_posicao == hoje else data_posicao
+    produtos_cd = _dados_estoque_sem_paginacao(args, "cd", data_historica)
+    produtos_hospital = _dados_estoque_sem_paginacao(args, "hospital", data_historica)
 
     data_formatada = datetime.date.fromisoformat(data_posicao).strftime("%d/%m/%Y")
     return _montar_pdf_relatorio(

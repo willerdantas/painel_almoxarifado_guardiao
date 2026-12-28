@@ -1100,8 +1100,8 @@
 
     // pdf com a quantidade em estoque de cada produto (somada entre os lotes, sem separar por
     // lote), dividido em "Produtos do CD" e "Produtos do Hospital" - mesmos filtros aplicados
-    // aqui, na data escolhida (hoje por padrao - usa o estoque atual; data passada usa regressao
-    // por entradas/saidas, ver comentario de _dados_estoque_posicao_historica no servidor)
+    // aqui, na data escolhida (hoje por padrao - usa o estoque atual; data passada reconstroi o
+    // saldo a partir do atual, ver comentario de SQL_SALDO_ESTOQUE_NA_DATA no servidor)
     document.getElementById("botaoPosicaoEstoque").addEventListener("click", () => {
       const params = montarQueryFiltros();
       const dataPosicao = document.getElementById("filtroDataPosicaoEstoque").value;
