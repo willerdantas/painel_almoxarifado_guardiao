@@ -99,6 +99,7 @@
         <div class="secao-cabecalho secao-cabecalho-relatorio">
           <h2>Resumo</h2>
           <span class="contador-secundario" id="resumoItens">Itens: 0</span>
+          <span class="contador-secundario" id="resumoValorInicial">Valor Inicial: R$ 0,00</span>
           <span class="contador-secundario" id="resumoValorEntrada">Valor Entrada: R$ 0,00</span>
           <span class="contador-secundario" id="resumoValorSaida">Valor Saída: R$ 0,00</span>
           <button type="button" class="botao-filtrar secao-cabecalho-botao-fim" id="botaoGerarRelatorio">Gerar Relatório</button>
@@ -108,12 +109,14 @@
         <div class="secao-cabecalho secao-cabecalho-relatorio">
           <span class="rotulo-origem-resumo">CD</span>
           <span class="contador-secundario" id="resumoCdItens">Itens: 0</span>
+          <span class="contador-secundario" id="resumoCdValorInicial">Valor Inicial: R$ 0,00</span>
           <span class="contador-secundario" id="resumoCdValorEntrada">Valor Entrada: R$ 0,00</span>
           <span class="contador-secundario" id="resumoCdValorSaida">Valor Saída: R$ 0,00</span>
         </div>
         <div class="secao-cabecalho secao-cabecalho-relatorio">
           <span class="rotulo-origem-resumo">Hospital</span>
           <span class="contador-secundario" id="resumoHospitalItens">Itens: 0</span>
+          <span class="contador-secundario" id="resumoHospitalValorInicial">Valor Inicial: R$ 0,00</span>
           <span class="contador-secundario" id="resumoHospitalValorEntrada">Valor Entrada: R$ 0,00</span>
           <span class="contador-secundario" id="resumoHospitalValorSaida">Valor Saída: R$ 0,00</span>
         </div>
@@ -221,9 +224,11 @@
       ];
       linhas.forEach(([sufixo, origens]) => {
         const itens = origens.reduce((soma, o) => soma + o.dados.length, 0);
+        const valorInicial = origens.reduce((soma, o) => soma + (o.totais.valor_inicial || 0), 0);
         const valorEntrada = origens.reduce((soma, o) => soma + (o.totais.valor_entrada || 0), 0);
         const valorSaida = origens.reduce((soma, o) => soma + (o.totais.valor_saida || 0), 0);
         document.getElementById(`resumo${sufixo}Itens`).textContent = `Itens: ${itens}`;
+        document.getElementById(`resumo${sufixo}ValorInicial`).textContent = `Valor Inicial: ${formatarMoeda(valorInicial)}`;
         document.getElementById(`resumo${sufixo}ValorEntrada`).textContent = `Valor Entrada: ${formatarMoeda(valorEntrada)}`;
         document.getElementById(`resumo${sufixo}ValorSaida`).textContent = `Valor Saída: ${formatarMoeda(valorSaida)}`;
       });
@@ -245,7 +250,8 @@
           <td>${escaparHtml(item.cod_produto)}</td>
           <td class="celula-quebra">${escaparHtml(item.nome_produto)}</td>
           <td class="celula-quebra">${escaparHtml(item.descricao_produto)}</td>
-          <td>${formatarQuantidade(item.estoque_inicial)}</td>
+          <td>${formatarQuantidade(item.quantidade_inicial)}</td>
+          <td>${formatarMoeda(item.valor_inicial)}</td>
           <td>${formatarQuantidade(item.quantidade_entrada)}</td>
           <td>${formatarMoeda(item.valor_entrada)}</td>
           <td>${formatarQuantidade(item.quantidade_saida)}</td>
@@ -263,7 +269,8 @@
               <th>Cód. Produto</th>
               <th>Produto</th>
               <th>Descrição</th>
-              <th>Estoque Inicial</th>
+              <th>Qtde. Inicial</th>
+              <th>Valor Inicial</th>
               <th>Qtde. Entrada</th>
               <th>Valor Entrada</th>
               <th>Qtde. Saída</th>
@@ -274,7 +281,8 @@
           <tfoot>
             <tr>
               <th colspan="5">Total Geral</th>
-              <th>${formatarQuantidade(totais.estoque_inicial)}</th>
+              <th>${formatarQuantidade(totais.quantidade_inicial)}</th>
+              <th>${formatarMoeda(totais.valor_inicial)}</th>
               <th>${formatarQuantidade(totais.quantidade_entrada)}</th>
               <th>${formatarMoeda(totais.valor_entrada)}</th>
               <th>${formatarQuantidade(totais.quantidade_saida)}</th>

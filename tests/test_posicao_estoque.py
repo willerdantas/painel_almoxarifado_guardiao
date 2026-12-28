@@ -78,8 +78,9 @@ class TestMovimentacaoEstoque(unittest.TestCase):
             sql, params = modulo._filtros_movimentacao_estoque(
                 {"armazem": ARMAZEM, "nome_produto": "luva"}, datetime.date(2026, 12, 1), datetime.date(2026, 12, 27)
             )
-        # saldo inicial = fim do dia 30/11 (2x), periodo dos movimentos, armazem, filtro de produto
-        self.assertEqual(params, ["2026-11-30", "2026-11-30", "2026-12-01", "2026-12-27", ARMAZEM, "%luva%"])
+        # saldo inicial = fim do dia 30/11 (2x), periodo dos movimentos, custo medio vigente no
+        # inicio (ultima saida no ano antes de 01/12), armazem, filtro de produto
+        self.assertEqual(params, ["2026-11-30", "2026-11-30", "2026-12-01", "2026-12-27", "2026-12-01", "2026-12-01", ARMAZEM, "%luva%"])
         self.assertEqual(sql.count("%s"), len(params))
         self.assertIn("ea.armazem IN", sql)
 
