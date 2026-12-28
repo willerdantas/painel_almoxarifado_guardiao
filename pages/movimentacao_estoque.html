@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>INSYSTEM | Movimentação de Estoque</title>
+  <link rel="stylesheet" href="/static/css/style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <div id="menuContainer"></div>
+
+    <main class="conteudo">
+      <div class="topo-pagina">
+        <h1>Movimentação de Estoque</h1>
+        <div class="topo-direita">
+          <button type="button" class="botao-resetar" id="botaoVoltar">Voltar</button>
+          <div class="area-usuario">
+            <span class="usuario-logado" id="usuarioLogado"></span>
+            <button class="botao-sair" id="botaoSairTopo">Sair</button>
+          </div>
+          <img src="/static/logo_insystem.png" alt="INSYSTEM" class="logo-topo" />
+        </div>
+      </div>
+
+      <section class="cartao filtros">
+        <form id="formFiltros" class="grade-filtros">
+          <div class="campo-filtro campo-curto">
+            <label for="filtroCodSeplag">Cód. Seplag</label>
+            <input type="text" id="filtroCodSeplag" placeholder="Ex.: 371891" />
+          </div>
+
+          <div class="campo-filtro campo-curto">
+            <label for="filtroCodAlmox">Cód. Almox</label>
+            <input type="text" id="filtroCodAlmox" placeholder="Ex.: 6355" />
+          </div>
+
+          <div class="campo-filtro campo-curto">
+            <label for="filtroCodProduto">Cód. Produto</label>
+            <input type="text" id="filtroCodProduto" placeholder="Ex.: 105844" />
+          </div>
+
+          <div class="campo-filtro campo-autocompletar campo-largo">
+            <label for="filtroNomeProduto">Nome do Produto</label>
+            <input type="text" id="filtroNomeProduto" placeholder="Ex.: Agulha descartável" autocomplete="off" />
+            <div class="sugestoes" id="sugestoesNomeProduto"></div>
+          </div>
+
+          <div class="campo-filtro campo-autocompletar campo-largo-fixo">
+            <label for="filtroDescricao">Descrição</label>
+            <input type="text" id="filtroDescricao" placeholder="Ex.: ATOXICO, APIROGENICO" autocomplete="off" />
+            <div class="sugestoes" id="sugestoesDescricao"></div>
+          </div>
+
+          <div class="campo-filtro campo-curto">
+            <label for="filtroLote">Lote</label>
+            <input type="text" id="filtroLote" placeholder="Ex.: 2026A01" />
+          </div>
+
+          <div class="campo-filtro campo-autocompletar campo-largo-fixo">
+            <label for="filtroClasse">Classe</label>
+            <input type="text" id="filtroClasse" placeholder="Ex.: Material Hospitalar" autocomplete="off" />
+            <div class="sugestoes" id="sugestoesClasse"></div>
+          </div>
+
+          <div class="campo-filtro campo-autocompletar campo-largo-fixo">
+            <label for="filtroSubgrupo">Subgrupo</label>
+            <input type="text" id="filtroSubgrupo" placeholder="Ex.: Agulhas" autocomplete="off" />
+            <div class="sugestoes" id="sugestoesSubgrupo"></div>
+          </div>
+
+          <div class="campo-filtro campo-curto">
+            <label for="filtroDataInicio">Data Início</label>
+            <input type="date" id="filtroDataInicio" />
+          </div>
+
+          <div class="campo-filtro campo-curto">
+            <label for="filtroDataFim">Data Fim</label>
+            <input type="date" id="filtroDataFim" />
+          </div>
+
+          <div class="campo-filtro campo-curto oculto" id="blocoFiltroArmazem">
+            <label for="filtroArmazem">Armazém</label>
+            <select id="filtroArmazem">
+              <option value="">Todos</option>
+            </select>
+          </div>
+
+          <div class="campo-filtro campo-acao">
+            <div class="grupo-botoes-filtro">
+              <button type="submit" class="botao-filtrar">Filtrar</button>
+              <button type="button" class="botao-resetar" id="botaoResetarFiltros">Resetar</button>
+            </div>
+          </div>
+        </form>
+      </section>
+
+      <section class="cartao secao-pedidos">
+        <div class="secao-cabecalho secao-cabecalho-relatorio">
+          <h2>Resumo</h2>
+          <span class="contador-secundario" id="resumoItens">Itens: 0</span>
+          <span class="contador-secundario" id="resumoValorEntrada">Valor Entrada: R$ 0,00</span>
+          <span class="contador-secundario" id="resumoValorSaida">Valor Saída: R$ 0,00</span>
+          <button type="button" class="botao-filtrar secao-cabecalho-botao-fim" id="botaoGerarRelatorio">Gerar Relatório</button>
+          <button type="button" class="botao-resetar" id="botaoCsv">CSV</button>
+          <button type="button" class="botao-resetar" id="botaoXlsx">Planilha</button>
+        </div>
+        <div class="secao-cabecalho secao-cabecalho-relatorio">
+          <span class="rotulo-origem-resumo">CD</span>
+          <span class="contador-secundario" id="resumoCdItens">Itens: 0</span>
+          <span class="contador-secundario" id="resumoCdValorEntrada">Valor Entrada: R$ 0,00</span>
+          <span class="contador-secundario" id="resumoCdValorSaida">Valor Saída: R$ 0,00</span>
+        </div>
+        <div class="secao-cabecalho secao-cabecalho-relatorio">
+          <span class="rotulo-origem-resumo">Hospital</span>
+          <span class="contador-secundario" id="resumoHospitalItens">Itens: 0</span>
+          <span class="contador-secundario" id="resumoHospitalValorEntrada">Valor Entrada: R$ 0,00</span>
+          <span class="contador-secundario" id="resumoHospitalValorSaida">Valor Saída: R$ 0,00</span>
+        </div>
+      </section>
+
+      <section class="cartao secao-pedidos" id="secaoItensCd">
+        <div class="secao-cabecalho">
+          <h2>Itens do CD</h2>
+          <span class="contador-secao" id="contadorCd">0</span>
+        </div>
+        <div id="areaItensCd">
+          <p class="msg-vazio">Carregando dado, aguenta ai...</p>
+        </div>
+        <div class="paginacao" id="areaPaginacaoCd"></div>
+      </section>
+
+      <section class="cartao secao-pedidos">
+        <div class="secao-cabecalho">
+          <h2>Itens do Hospital</h2>
+          <span class="contador-secao" id="contadorHospital">0</span>
+        </div>
+        <div id="areaItensHospital">
+          <p class="msg-vazio">Carregando dado, aguenta ai...</p>
+        </div>
+        <div class="paginacao" id="areaPaginacaoHospital"></div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/static/js/sidebar.js"></script>
+  <script>
+    // mesma chave "estoque" de consumo.html (nao tem item proprio no menu, so se chega pelo botao
+    // "Movimentação de Estoque" em estoque.html) - herda a permissao de Controle de Estoque
+    protegerPagina();
+    iniciarMenu("estoque");
+    document.getElementById("botaoVoltar").addEventListener("click", () => {
+      window.location.href = "/pages/estoque.html";
+    });
+
+    // padrao: do primeiro dia do mes atual ate hoje
+    function primeiroDiaMesISO() {
+      return `${dataHojeISO().slice(0, 8)}01`;
+    }
+
+    function aplicarPeriodoPadrao() {
+      document.getElementById("filtroDataInicio").value = primeiroDiaMesISO();
+      document.getElementById("filtroDataFim").value = dataHojeISO();
+    }
+    aplicarPeriodoPadrao();
+
+    // aberta pelo botao em estoque.html, que manda os filtros atuais na querystring
+    const parametrosIniciais = new URLSearchParams(window.location.search);
+    const CAMPOS_FILTRO = {
+      cod_seplag: "filtroCodSeplag",
+      cod_almox: "filtroCodAlmox",
+      cod_produto: "filtroCodProduto",
+      nome_produto: "filtroNomeProduto",
+      descricao: "filtroDescricao",
+      lote: "filtroLote",
+      classe: "filtroClasse",
+      subgrupo: "filtroSubgrupo",
+      data_inicio: "filtroDataInicio",
+      data_fim: "filtroDataFim",
+    };
+    Object.entries(CAMPOS_FILTRO).forEach(([parametro, campoId]) => {
+      const valor = parametrosIniciais.get(parametro);
+      if (valor) document.getElementById(campoId).value = valor;
+    });
+
+    function montarQueryFiltros() {
+      const params = new URLSearchParams();
+      Object.entries(CAMPOS_FILTRO).forEach(([parametro, campoId]) => {
+        const valor = document.getElementById(campoId).value.trim();
+        if (valor) params.set(parametro, valor);
+      });
+      const armazem = document.getElementById("filtroArmazem").value;
+      if (armazem) params.set("armazem", armazem);
+      return params;
+    }
+
+    function periodoValido() {
+      const dataInicio = document.getElementById("filtroDataInicio").value;
+      const dataFim = document.getElementById("filtroDataFim").value;
+      if (!dataInicio || !dataFim) {
+        alert("Informe Data Início e Data Fim.");
+        return false;
+      }
+      if (dataInicio > dataFim) {
+        alert("A Data Início não pode ser depois da Data Fim.");
+        return false;
+      }
+      return true;
+    }
+
+    // a api devolve a lista inteira (um produto por linha) de uma vez so - a paginacao eh feita
+    // aqui no navegador, sem refazer a consulta (que varre todo o historico de movimentos)
+    const TAMANHO_PAGINA = 20;
+    let resultadoAtual = { cd: { dados: [], totais: {} }, hospital: { dados: [], totais: {} } };
+
+    function renderizarResumo() {
+      const linhas = [
+        ["", [resultadoAtual.cd, resultadoAtual.hospital]],
+        ["Cd", [resultadoAtual.cd]],
+        ["Hospital", [resultadoAtual.hospital]],
+      ];
+      linhas.forEach(([sufixo, origens]) => {
+        const itens = origens.reduce((soma, o) => soma + o.dados.length, 0);
+        const valorEntrada = origens.reduce((soma, o) => soma + (o.totais.valor_entrada || 0), 0);
+        const valorSaida = origens.reduce((soma, o) => soma + (o.totais.valor_saida || 0), 0);
+        document.getElementById(`resumo${sufixo}Itens`).textContent = `Itens: ${itens}`;
+        document.getElementById(`resumo${sufixo}ValorEntrada`).textContent = `Valor Entrada: ${formatarMoeda(valorEntrada)}`;
+        document.getElementById(`resumo${sufixo}ValorSaida`).textContent = `Valor Saída: ${formatarMoeda(valorSaida)}`;
+      });
+    }
+
+    function renderizarTabela(itens, totais, containerId) {
+      const container = document.getElementById(containerId);
+      if (itens.length === 0) {
+        container.innerHTML = '<p class="msg-vazio">Nenhuma movimentação encontrada, homem.</p>';
+        return;
+      }
+
+      const linhas = itens
+        .map(
+          (item) => `
+        <tr>
+          <td>${escaparHtml(item.cod_seplag)}</td>
+          <td>${escaparHtml(item.cod_almox)}</td>
+          <td>${escaparHtml(item.cod_produto)}</td>
+          <td class="celula-quebra">${escaparHtml(item.nome_produto)}</td>
+          <td class="celula-quebra">${escaparHtml(item.descricao_produto)}</td>
+          <td>${formatarQuantidade(item.estoque_inicial)}</td>
+          <td>${formatarQuantidade(item.quantidade_entrada)}</td>
+          <td>${formatarMoeda(item.valor_entrada)}</td>
+          <td>${formatarQuantidade(item.quantidade_saida)}</td>
+          <td>${formatarMoeda(item.valor_saida)}</td>
+        </tr>`
+        )
+        .join("");
+
+      container.innerHTML = `
+        <table class="tabela-dados">
+          <thead>
+            <tr>
+              <th>Cód. Seplag</th>
+              <th>Cód. Almox</th>
+              <th>Cód. Produto</th>
+              <th>Produto</th>
+              <th>Descrição</th>
+              <th>Estoque Inicial</th>
+              <th>Qtde. Entrada</th>
+              <th>Valor Entrada</th>
+              <th>Qtde. Saída</th>
+              <th>Valor Saída</th>
+            </tr>
+          </thead>
+          <tbody>${linhas}</tbody>
+          <tfoot>
+            <tr>
+              <th colspan="5">Total Geral</th>
+              <th>${formatarQuantidade(totais.estoque_inicial)}</th>
+              <th>${formatarQuantidade(totais.quantidade_entrada)}</th>
+              <th>${formatarMoeda(totais.valor_entrada)}</th>
+              <th>${formatarQuantidade(totais.quantidade_saida)}</th>
+              <th>${formatarMoeda(totais.valor_saida)}</th>
+            </tr>
+          </tfoot>
+        </table>`;
+    }
+
+    function renderizarPaginacao(total, pagina, areaId, aoTrocarPagina) {
+      const area = document.getElementById(areaId);
+      const totalPaginas = Math.max(Math.ceil(total / TAMANHO_PAGINA), 1);
+
+      if (totalPaginas <= 1) {
+        area.innerHTML = "";
+        return;
+      }
+
+      const inicio = Math.max(pagina - 2, 1);
+      const fim = Math.min(inicio + 4, totalPaginas);
+
+      let botoes = `<button type="button" class="botao-pagina" data-pagina="${pagina - 1}" ${pagina <= 1 ? "disabled" : ""}>‹ Anterior</button>`;
+      for (let n = inicio; n <= fim; n++) {
+        botoes += `<button type="button" class="botao-pagina ${n === pagina ? "ativo" : ""}" data-pagina="${n}">${n}</button>`;
+      }
+      botoes += `<button type="button" class="botao-pagina" data-pagina="${pagina + 1}" ${pagina >= totalPaginas ? "disabled" : ""}>Próxima ›</button>`;
+
+      area.innerHTML = botoes;
+      area.querySelectorAll(".botao-pagina").forEach((botao) => {
+        botao.addEventListener("click", () => aoTrocarPagina(Number(botao.dataset.pagina)));
+      });
+    }
+
+    // origem: "cd" ou "hospital" - cada lista pagina de forma independente
+    function mostrarPagina(origem, pagina) {
+      const sufixo = origem === "cd" ? "Cd" : "Hospital";
+      const { dados, totais } = resultadoAtual[origem];
+      const inicio = (pagina - 1) * TAMANHO_PAGINA;
+
+      document.getElementById(`contador${sufixo}`).textContent = dados.length;
+      renderizarTabela(dados.slice(inicio, inicio + TAMANHO_PAGINA), totais, `areaItens${sufixo}`);
+      renderizarPaginacao(dados.length, pagina, `areaPaginacao${sufixo}`, (novaPagina) => mostrarPagina(origem, novaPagina));
+    }
+
+    function mostrarMensagemListas(mensagem) {
+      ["Cd", "Hospital"].forEach((sufixo) => {
+        document.getElementById(`areaItens${sufixo}`).innerHTML = `<p class="msg-vazio">${escaparHtml(mensagem)}</p>`;
+        document.getElementById(`areaPaginacao${sufixo}`).innerHTML = "";
+      });
+    }
+
+    async function buscarTudo() {
+      if (!periodoValido()) return;
+      mostrarMensagemListas("Carregando dado, aguenta ai...");
+
+      try {
+        const resp = await fetch(`/api/movimentacao_estoque?${montarQueryFiltros().toString()}`);
+        const resultado = await resp.json();
+        if (!resp.ok) {
+          mostrarMensagemListas(resultado.erro || "Erro ao caçar dados.");
+          return;
+        }
+
+        resultadoAtual = resultado;
+        // sem item nenhum do CD pros filtros atuais, a sessao "Itens do CD" nem aparece
+        document.getElementById("secaoItensCd").classList.toggle("oculto", resultado.cd.dados.length === 0);
+        renderizarResumo();
+        mostrarPagina("cd", 1);
+        mostrarPagina("hospital", 1);
+      } catch (erro) {
+        mostrarMensagemListas(`Erro ao caçar dados: ${erro}`);
+      }
+    }
+
+    document.getElementById("formFiltros").addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      esconderTodasSugestoes();
+      buscarTudo();
+    });
+
+    document.getElementById("botaoResetarFiltros").addEventListener("click", () => {
+      document.getElementById("formFiltros").reset();
+      aplicarPeriodoPadrao();
+      esconderTodasSugestoes();
+      buscarTudo();
+    });
+
+    // armazem: mesma lista da tela de estoque (so quem tem estoque, restrito aos armazens do
+    // usuario). o valor que veio da querystring so pode ser aplicado depois que as options existirem
+    async function iniciarFiltroArmazem() {
+      try {
+        const resp = await fetch("/api/estoque_armazens");
+        const armazens = await resp.json();
+        const select = document.getElementById("filtroArmazem");
+
+        armazens.forEach((item) => {
+          const opcao = document.createElement("option");
+          opcao.value = item.nome;
+          opcao.textContent = item.nome;
+          select.appendChild(opcao);
+        });
+
+        if (armazens.length > 0) document.getElementById("blocoFiltroArmazem").classList.remove("oculto");
+        if (armazens.length === 1) select.value = armazens[0].nome;
+        const armazemInicial = parametrosIniciais.get("armazem");
+        if (armazemInicial) select.value = armazemInicial;
+      } catch (erro) {
+        console.error("Erro ao carregar armazéns do filtro:", erro);
+      }
+
+      buscarTudo();
+    }
+
+    iniciarFiltroArmazem();
+
+    // relatorio (pdf), csv e planilha saem direto do servidor, com os mesmos filtros da tela
+    function ligarBotaoExportacao(botaoId, endpoint) {
+      document.getElementById(botaoId).addEventListener("click", () => {
+        if (!periodoValido()) return;
+        window.open(`${endpoint}?${montarQueryFiltros().toString()}`, "_blank");
+      });
+    }
+
+    ligarBotaoExportacao("botaoGerarRelatorio", "/api/movimentacao_estoque_pdf");
+    ligarBotaoExportacao("botaoCsv", "/api/movimentacao_estoque_csv");
+    ligarBotaoExportacao("botaoXlsx", "/api/movimentacao_estoque_xlsx");
+
+    // sugestoes enquanto digita (nome, descricao, classe, subgrupo), com debounce pra nao
+    // martelar a api a cada tecla - campoResposta eh o campo do json com o texto da sugestao
+    const caixasSugestao = [];
+
+    function esconderTodasSugestoes() {
+      caixasSugestao.forEach((caixa) => {
+        caixa.innerHTML = "";
+        caixa.classList.remove("aberto");
+      });
+    }
+
+    function ligarAutocompletar(campoId, caixaId, endpoint, campoResposta) {
+      const campo = document.getElementById(campoId);
+      const caixa = document.getElementById(caixaId);
+      caixasSugestao.push(caixa);
+      let temporizador = null;
+
+      function esconder() {
+        caixa.innerHTML = "";
+        caixa.classList.remove("aberto");
+      }
+
+      async function buscar(termo) {
+        try {
+          const resp = await fetch(`${endpoint}?termo=${encodeURIComponent(termo)}`);
+          const dados = await resp.json();
+          if (!Array.isArray(dados) || dados.length === 0) {
+            esconder();
+            return;
+          }
+
+          caixa.innerHTML = dados
+            .map((item) => `<div class="item-sugestao" data-valor="${escaparHtml(item[campoResposta])}">${escaparHtml(item[campoResposta])}</div>`)
+            .join("");
+          caixa.classList.add("aberto");
+
+          caixa.querySelectorAll(".item-sugestao").forEach((item) => {
+            item.addEventListener("click", () => {
+              campo.value = item.dataset.valor;
+              esconder();
+              buscarTudo();
+            });
+          });
+        } catch (erro) {
+          esconder();
+        }
+      }
+
+      campo.addEventListener("input", () => {
+        const termo = campo.value.trim();
+        clearTimeout(temporizador);
+        if (!termo) {
+          esconder();
+          return;
+        }
+        temporizador = setTimeout(() => buscar(termo), 250);
+      });
+    }
+
+    ligarAutocompletar("filtroNomeProduto", "sugestoesNomeProduto", "/api/produtos_sugestoes", "nome_produto");
+    ligarAutocompletar("filtroDescricao", "sugestoesDescricao", "/api/descricoes_sugestoes", "descricao_produto");
+    ligarAutocompletar("filtroClasse", "sugestoesClasse", "/api/classes_sugestoes", "classe");
+    ligarAutocompletar("filtroSubgrupo", "sugestoesSubgrupo", "/api/subgrupos_sugestoes", "sub_grupo");
+
+    document.addEventListener("click", (ev) => {
+      if (!ev.target.closest(".campo-autocompletar")) esconderTodasSugestoes();
+    });
+  </script>
+</body>
+</html>

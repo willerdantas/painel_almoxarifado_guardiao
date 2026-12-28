@@ -99,6 +99,7 @@ PAGES = [
     "estoque.html",
     "estoque_movimentacoes.html",
     "consumo.html",
+    "movimentacao_estoque.html",
     "estoque_critico.html",
     "processos_aquisicao.html",
     "processos_aquisicao_favoritos.html",
@@ -3586,13 +3587,11 @@ SQL_SALDO_ESTOQUE_NA_DATA = """
 """
 
 
-def _filtros_estoque(args, data_posicao=None):
-    # monta o WHERE/FROM comuns a /api/estoque (paginado) e ao relatorio de posicao de estoque
-    # (pdf, sem paginacao) - so lista quem tem estoque > 0 (soma de todos os lotes, sem separar
-    # por lote). origem do lote: "cd" = fornecedor 13276609 (CENTRO DE DISTRIBUICAO SESA / C.D
-    # SESA), "hospital" = qualquer outro fornecedor (ou sem fornecedor). data_posicao (dia
-    # passado, "AAAA-MM-DD"): quantidade vem de SQL_SALDO_ESTOQUE_NA_DATA em vez do saldo atual -
-    # mesmos filtros (inclusive armazem) nos dois casos
+def _condicoes_produto_estoque(args):
+    # filtros por produto (codigos, nome, descricao, lote, classe, subgrupo) da tela de estoque -
+    # compartilhados pela lista/posicao de estoque (_filtros_estoque) e pela movimentacao de
+    # estoque (_filtros_movimentacao_estoque). aliases esperados: p (produto), c (classe),
+    # sg (subgrupo). retorna (condicoes, params)
     cod_seplag = args.get("cod_seplag")
     cod_almox = args.get("cod_almox")
     cod_produto = args.get("cod_produto")
@@ -3601,9 +3600,6 @@ def _filtros_estoque(args, data_posicao=None):
     lote = args.get("lote")
     classe = args.get("classe")
     subgrupo = args.get("subgrupo")
-    usuario_logado = _usuario_para_filtro_armazem(_usuario_sessao())
-    armazem = args.get("armazem")
-    origem = args.get("origem")
 
     condicoes = []
     params = []
@@ -3634,6 +3630,22 @@ def _filtros_estoque(args, data_posicao=None):
     if subgrupo:
         condicoes.append("sg.descricao ILIKE %s")
         params.append(f"%{subgrupo}%")
+
+    return condicoes, params
+
+
+def _filtros_estoque(args, data_posicao=None):
+    # monta o WHERE/FROM comuns a /api/estoque (paginado) e ao relatorio de posicao de estoque
+    # (pdf, sem paginacao) - so lista quem tem estoque > 0 (soma de todos os lotes, sem separar
+    # por lote). origem do lote: "cd" = fornecedor 13276609 (CENTRO DE DISTRIBUICAO SESA / C.D
+    # SESA), "hospital" = qualquer outro fornecedor (ou sem fornecedor). data_posicao (dia
+    # passado, "AAAA-MM-DD"): quantidade vem de SQL_SALDO_ESTOQUE_NA_DATA em vez do saldo atual -
+    # mesmos filtros (inclusive armazem) nos dois casos
+    usuario_logado = _usuario_para_filtro_armazem(_usuario_sessao())
+    armazem = args.get("armazem")
+    origem = args.get("origem")
+
+    condicoes, params = _condicoes_produto_estoque(args)
 
     where = f"WHERE {' AND '.join(condicoes)}" if condicoes else ""
 
@@ -3906,6 +3918,278 @@ def api_estoque_posicao_pdf():
         pdf_bytes,
         mimetype="application/pdf",
         headers={"Content-Disposition": "attachment; filename=posicao_estoque.pdf"},
+    )
+
+
+# movimentos (diario E/S) que entram na movimentacao de estoque: estorno gera um movimento
+# contrario (saida cancelada -> entrada de estorno apontada por saidacabecalho.estorno; entrada
+# cancelada -> saida de estorno apontada por entradacabecalho.estorno) - os dois lados do par
+# ficam de fora, senao a mesma quantidade aparece como entrada E como saida. dois %s: data
+# inicial e data final (inclusive) do periodo
+SQL_MOVIMENTO_ESTOQUE_PERIODO = """
+    SELECT
+        d.estoque,
+        SUM(d.quantidade) FILTER (WHERE d.tipo = 'E') AS quantidade_entrada,
+        SUM(d.quantidade * d.custounitario) FILTER (WHERE d.tipo = 'E') AS valor_entrada,
+        SUM(d.quantidade) FILTER (WHERE d.tipo = 'S') AS quantidade_saida,
+        SUM(d.quantidade * d.custounitario) FILTER (WHERE d.tipo = 'S') AS valor_saida
+    FROM public.diario d
+    LEFT JOIN public.entradacabecalho ec ON ec.entradacabecalho = d.entradacabecalho
+    LEFT JOIN public.saidacabecalho sc ON sc.saidacabecalho = d.saidacabecalho
+    LEFT JOIN (
+        SELECT DISTINCT estorno FROM public.saidacabecalho WHERE status = 'E' AND estorno IS NOT NULL
+    ) entrada_estorno ON entrada_estorno.estorno = d.entradacabecalho
+    LEFT JOIN (
+        SELECT DISTINCT estorno FROM public.entradacabecalho WHERE status = 'E' AND estorno IS NOT NULL
+    ) saida_estorno ON saida_estorno.estorno = d.saidacabecalho
+    WHERE d.tipo IN ('E', 'S')
+      AND d._creation >= %s::date AND d._creation < (%s::date + 1)
+      AND NOT (d.tipo = 'E' AND (ec.status = 'E' OR entrada_estorno.estorno IS NOT NULL))
+      AND NOT (d.tipo = 'S' AND (sc.status = 'E' OR saida_estorno.estorno IS NOT NULL))
+    GROUP BY d.estoque
+"""
+
+
+def _validar_periodo_movimentacao(args):
+    # retorna (data_inicio, data_fim, erro) - periodo obrigatorio, sem data no futuro
+    data_inicio = args.get("data_inicio")
+    data_fim = args.get("data_fim")
+    if not data_inicio or not data_fim:
+        return None, None, "Informe Data Início e Data Fim."
+    try:
+        inicio = datetime.date.fromisoformat(data_inicio)
+        fim = datetime.date.fromisoformat(data_fim)
+    except ValueError:
+        return None, None, "Data inválida."
+    if inicio > fim:
+        return None, None, "A Data Início não pode ser depois da Data Fim."
+    if fim > datetime.date.today():
+        return None, None, "A Data Fim não pode ser no futuro."
+    return inicio, fim, None
+
+
+def _filtros_movimentacao_estoque(args, data_inicio, data_fim):
+    # movimentacao de estoque por produto num periodo: estoque no inicio do primeiro dia (saldo
+    # no fim do dia anterior, ver SQL_SALDO_ESTOQUE_NA_DATA) + entradas e saidas do periodo
+    # (SQL_MOVIMENTO_ESTOQUE_PERIODO), separado por origem do lote (cd/hospital, mesmo criterio
+    # do resto da tela de estoque). mesmo filtro de armazem da posicao de estoque (estoquearmazem
+    # + armazem da linha de estoque). entra quem tinha estoque no inicio ou movimentou no periodo.
+    # quantidade/valor seguem o diario com a data em que o movimento foi gravado (_creation) - a
+    # mesma base da reconstrucao do saldo inicial
+    usuario_logado = _usuario_para_filtro_armazem(_usuario_sessao())
+    filtro_armazem, params_armazem = _fragmento_filtro_armazem("ea.armazem", usuario_logado, args.get("armazem"))
+    condicoes, params_produto = _condicoes_produto_estoque(args)
+    where = f"WHERE {' AND '.join(condicoes)}" if condicoes else ""
+
+    dia_anterior = (data_inicio - datetime.timedelta(days=1)).isoformat()
+    params = (
+        [dia_anterior, dia_anterior]
+        + [data_inicio.isoformat(), data_fim.isoformat()]
+        + params_armazem
+        + params_produto
+    )
+
+    sql = f"""
+        WITH saldo_inicial AS ({SQL_SALDO_ESTOQUE_NA_DATA}),
+        movimento AS ({SQL_MOVIMENTO_ESTOQUE_PERIODO}),
+        por_produto AS (
+            SELECT
+                lt.produto,
+                CASE WHEN lt.fornecedor = 13276609 THEN 'cd' ELSE 'hospital' END AS origem,
+                SUM(COALESCE(si.quantidade, 0)) AS estoque_inicial,
+                SUM(COALESCE(m.quantidade_entrada, 0)) AS quantidade_entrada,
+                SUM(COALESCE(m.valor_entrada, 0)) AS valor_entrada,
+                SUM(COALESCE(m.quantidade_saida, 0)) AS quantidade_saida,
+                SUM(COALESCE(m.valor_saida, 0)) AS valor_saida
+            FROM public.lote lt
+            JOIN public.estoque e ON e.lote = lt.lote
+            JOIN public.estoquearmazem ea ON ea.produto = lt.produto AND ea.armazem = e.armazem
+            LEFT JOIN saldo_inicial si ON si.estoque = e.estoque
+            LEFT JOIN movimento m ON m.estoque = e.estoque
+            WHERE 1=1
+            {filtro_armazem}
+            GROUP BY 1, 2
+            HAVING SUM(COALESCE(si.quantidade, 0)) <> 0
+                OR SUM(COALESCE(m.quantidade_entrada, 0)) <> 0
+                OR SUM(COALESCE(m.quantidade_saida, 0)) <> 0
+        )
+        SELECT
+            mv.origem,
+            p.codigoreferencia AS cod_seplag,
+            p.codigo AS cod_almox,
+            p.produto AS cod_produto,
+            p.nome AS nome_produto,
+            p.descricao AS descricao_produto,
+            mv.estoque_inicial,
+            mv.quantidade_entrada,
+            mv.valor_entrada,
+            mv.quantidade_saida,
+            mv.valor_saida
+        FROM por_produto mv
+        JOIN public.produto p ON p.produto = mv.produto
+        LEFT JOIN public.classe c ON p.classe = c.classe
+        LEFT JOIN public.subgrupo sg ON c.subgrupo = sg.subgrupo
+        {where}
+        ORDER BY p.nome
+    """
+    return sql, params
+
+
+CAMPOS_TOTAL_MOVIMENTACAO = ["estoque_inicial", "quantidade_entrada", "valor_entrada", "quantidade_saida", "valor_saida"]
+
+
+def _dados_movimentacao_estoque(args):
+    # retorna ({"cd": [...], "hospital": [...]}, erro)
+    data_inicio, data_fim, erro = _validar_periodo_movimentacao(args)
+    if erro:
+        return None, erro
+    sql, params = _filtros_movimentacao_estoque(args, data_inicio, data_fim)
+    por_origem = {"cd": [], "hospital": []}
+    for linha in run_query(sql, params):
+        por_origem[linha.pop("origem")].append(linha)
+    return por_origem, None
+
+
+def _totais_movimentacao(itens):
+    return {campo: sum(float(item.get(campo) or 0) for item in itens) for campo in CAMPOS_TOTAL_MOVIMENTACAO}
+
+
+@app.route("/api/movimentacao_estoque")
+def api_movimentacao_estoque():
+    # lista inteira (um produto por linha, no maximo alguns milhares) - a tela pagina no navegador,
+    # assim a consulta pesada (varre o diario) roda uma vez so por filtro
+    try:
+        por_origem, erro = _dados_movimentacao_estoque(request.args)
+    except Exception as erro_consulta:
+        return jsonify({"erro": str(erro_consulta)}), 500
+    if erro:
+        return jsonify({"erro": erro}), 400
+    return jsonify(
+        {
+            origem: {"dados": itens, "totais": _totais_movimentacao(itens)}
+            for origem, itens in por_origem.items()
+        }
+    )
+
+
+CABECALHO_MOVIMENTACAO = ["Cód. Seplag", "Cód. Almox", "Cód. Produto", "Produto", "Descrição", "Estoque Inicial", "Qtde. Entrada", "Valor Entrada", "Qtde. Saída", "Valor Saída"]
+
+
+def _celulas_movimentacao(item, descricao, formatar_valor=_formatar_quantidade_pdf):
+    # pdf mostra valor com "R$" (_formatar_moeda_pdf); csv/planilha so o numero
+    return [
+        item.get("cod_seplag") or "",
+        item.get("cod_almox") or "",
+        item.get("cod_produto") or "",
+        item.get("nome_produto") or "",
+        descricao,
+        _formatar_quantidade_pdf(item.get("estoque_inicial")),
+        _formatar_quantidade_pdf(item.get("quantidade_entrada")),
+        formatar_valor(item.get("valor_entrada")),
+        _formatar_quantidade_pdf(item.get("quantidade_saida")),
+        formatar_valor(item.get("valor_saida")),
+    ]
+
+
+def _bloco_pdf_movimentacao(titulo, itens):
+    linhas = [
+        _celulas_movimentacao(item, _truncar_descricao_pdf(item.get("descricao_produto")), _formatar_moeda_pdf)
+        for item in itens
+    ]
+    totais = _totais_movimentacao(itens)
+    return {
+        "subtitulo": titulo,
+        "cabecalho_tabela": CABECALHO_MOVIMENTACAO,
+        "linhas_tabela": linhas,
+        # colunas de valor largas pra linha "Total Geral" (soma de todos os produtos) nao quebrar
+        "largura_colunas": [1.6 * cm, 1.6 * cm, 1.6 * cm, 4.6 * cm, 6.4 * cm, 2.1 * cm, 2.1 * cm, 2.7 * cm, 2.1 * cm, 2.7 * cm],
+        "linha_total": [
+            "Total Geral", "", "", "", "",
+            _formatar_quantidade_pdf(totais["estoque_inicial"]),
+            _formatar_quantidade_pdf(totais["quantidade_entrada"]),
+            _formatar_moeda_pdf(totais["valor_entrada"]),
+            _formatar_quantidade_pdf(totais["quantidade_saida"]),
+            _formatar_moeda_pdf(totais["valor_saida"]),
+        ],
+    }
+
+
+def _blocos_planilha_movimentacao(por_origem):
+    # csv/planilha: descricao inteira (sem truncar, nao tem limite de altura de linha)
+    return [
+        (titulo, CABECALHO_MOVIMENTACAO, [_celulas_movimentacao(item, item.get("descricao_produto") or "") for item in por_origem[origem]])
+        for titulo, origem in (("Produtos do CD", "cd"), ("Produtos do Hospital", "hospital"))
+    ]
+
+
+def _montar_cabecalho_pdf_movimentacao(args):
+    rotulos = [
+        ("cod_seplag", "Cód. Seplag"),
+        ("cod_almox", "Cód. Almox"),
+        ("cod_produto", "Cód. Produto"),
+        ("nome_produto", "Nome do Produto"),
+        ("descricao", "Descrição"),
+        ("lote", "Lote"),
+        ("classe", "Classe"),
+        ("subgrupo", "Subgrupo"),
+        ("armazem", "Armazém"),
+    ]
+    filtros = [f"{rotulo}: {args.get(chave)}" for chave, rotulo in rotulos if args.get(chave)]
+    inicio = datetime.date.fromisoformat(args.get("data_inicio")).strftime("%d/%m/%Y")
+    fim = datetime.date.fromisoformat(args.get("data_fim")).strftime("%d/%m/%Y")
+    agora = datetime.datetime.now().strftime("%d/%m/%Y %H:%M:%S")
+    return [
+        f"<b>Gerado em:</b> {agora}",
+        f"<b>Período:</b> {inicio} até {fim} (Estoque Inicial = posição no início de {inicio})",
+        f"<b>Filtros aplicados:</b> {' · '.join(filtros) if filtros else 'Nenhum (todo o estoque)'}",
+    ]
+
+
+@app.route("/api/movimentacao_estoque_pdf")
+def api_movimentacao_estoque_pdf():
+    if not REPORTLAB_DISPONIVEL:
+        return jsonify({"erro": "Geração de PDF indisponível: biblioteca reportlab não instalada no servidor."}), 500
+    por_origem, erro = _dados_movimentacao_estoque(request.args)
+    if erro:
+        return jsonify({"erro": erro}), 400
+    pdf_bytes = _montar_pdf_relatorio(
+        "Relatório de Movimentação de Estoque",
+        _montar_cabecalho_pdf_movimentacao(request.args),
+        [
+            _bloco_pdf_movimentacao("Produtos do CD", por_origem["cd"]),
+            _bloco_pdf_movimentacao("Produtos do Hospital", por_origem["hospital"]),
+        ],
+    )
+    return Response(
+        pdf_bytes,
+        mimetype="application/pdf",
+        headers={"Content-Disposition": "attachment; filename=movimentacao_estoque.pdf"},
+    )
+
+
+@app.route("/api/movimentacao_estoque_csv")
+def api_movimentacao_estoque_csv():
+    por_origem, erro = _dados_movimentacao_estoque(request.args)
+    if erro:
+        return jsonify({"erro": erro}), 400
+    return Response(
+        _escrever_csv_blocos(_blocos_planilha_movimentacao(por_origem)).encode("utf-8"),
+        mimetype="text/csv",
+        headers={"Content-Disposition": "attachment; filename=movimentacao_estoque.csv"},
+    )
+
+
+@app.route("/api/movimentacao_estoque_xlsx")
+def api_movimentacao_estoque_xlsx():
+    if not OPENPYXL_DISPONIVEL:
+        return jsonify({"erro": "Geração de planilha indisponível: biblioteca openpyxl não instalada no servidor."}), 500
+    por_origem, erro = _dados_movimentacao_estoque(request.args)
+    if erro:
+        return jsonify({"erro": erro}), 400
+    return Response(
+        _escrever_xlsx_blocos(_blocos_planilha_movimentacao(por_origem)),
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": "attachment; filename=movimentacao_estoque.xlsx"},
     )
 
 

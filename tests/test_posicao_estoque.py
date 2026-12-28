@@ -51,5 +51,39 @@ class TestPdfRelatorio(unittest.TestCase):
         self.assertTrue(pdf.startswith(b"%PDF"))
 
 
+class TestMovimentacaoEstoque(unittest.TestCase):
+    def test_periodo_obrigatorio_e_coerente(self):
+        validar = modulo._validar_periodo_movimentacao
+        self.assertEqual(validar({"data_inicio": "2026-12-01"})[2], "Informe Data Início e Data Fim.")
+        self.assertEqual(validar({"data_inicio": "2026-12-10", "data_fim": "2026-12-01"})[2],
+                         "A Data Início não pode ser depois da Data Fim.")
+        self.assertEqual(validar({"data_inicio": "2026-12-01", "data_fim": "2999-01-01"})[2],
+                         "A Data Fim não pode ser no futuro.")
+        self.assertEqual(validar({"data_inicio": "x", "data_fim": "2026-12-01"})[2], "Data inválida.")
+        inicio, fim, erro = validar({"data_inicio": "2026-12-01", "data_fim": "2026-12-01"})
+        self.assertIsNone(erro)
+
+    def test_estoque_inicial_eh_saldo_do_dia_anterior(self):
+        import datetime
+        with modulo.app.test_request_context("/"), \
+                mock.patch.object(modulo, "_usuario_para_filtro_armazem", return_value=None):
+            sql, params = modulo._filtros_movimentacao_estoque(
+                {"armazem": ARMAZEM, "nome_produto": "luva"}, datetime.date(2026, 12, 1), datetime.date(2026, 12, 27)
+            )
+        # saldo inicial = fim do dia 30/11 (2x), periodo dos movimentos, armazem, filtro de produto
+        self.assertEqual(params, ["2026-11-30", "2026-11-30", "2026-12-01", "2026-12-27", ARMAZEM, "%luva%"])
+        self.assertEqual(sql.count("%s"), len(params))
+        self.assertIn("ea.armazem IN", sql)
+
+    def test_api_devolve_erro_de_periodo(self):
+        cliente = modulo.app.test_client()
+        with cliente.session_transaction() as sessao:
+            sessao["identificacao"] = "joao"
+        with mock.patch.object(modulo, "_erro_conexao_banco", return_value=None), \
+                mock.patch.object(modulo, "_paginas_do_perfil", return_value=["estoque"]):
+            resposta = cliente.get("/api/movimentacao_estoque?data_inicio=2026-12-01")
+        self.assertEqual(resposta.status_code, 400)
+
+
 if __name__ == "__main__":
     unittest.main()

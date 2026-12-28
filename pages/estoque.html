@@ -102,6 +102,7 @@
       <section class="cartao secao-pedidos">
         <div class="secao-cabecalho">
           <button type="button" class="botao-filtrar" id="botaoConsumo">Consumo</button>
+          <button type="button" class="botao-filtrar" id="botaoMovimentacaoEstoque">Movimentação de Estoque</button>
           <div class="campo-filtro campo-curto">
             <input type="date" id="filtroDataPosicaoEstoque" />
           </div>
@@ -1096,6 +1097,12 @@
     // muda de pagina (mesma aba) em vez de abrir aba nova
     document.getElementById("botaoConsumo").addEventListener("click", () => {
       window.location.href = `/pages/consumo.html?${montarQueryFiltros().toString()}`;
+    });
+
+    // mesma ideia do Consumo: leva os filtros atuais pra tela de movimentacao de estoque (estoque
+    // inicial + entradas/saidas por item num periodo, escolhido la)
+    document.getElementById("botaoMovimentacaoEstoque").addEventListener("click", () => {
+      window.location.href = `/pages/movimentacao_estoque.html?${montarQueryFiltros().toString()}`;
     });
 
     // pdf com a quantidade em estoque de cada produto (somada entre os lotes, sem separar por
