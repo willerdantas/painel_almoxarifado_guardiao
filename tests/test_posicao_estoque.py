@@ -51,6 +51,14 @@ class TestPdfRelatorio(unittest.TestCase):
         self.assertTrue(pdf.startswith(b"%PDF"))
 
 
+class TestBlocosCdHospital(unittest.TestCase):
+    def test_bloco_cd_sem_itens_nao_sai_no_relatorio(self):
+        self.assertEqual(modulo._blocos_cd_hospital([], "cd", "hospital"), ["hospital"])
+
+    def test_bloco_cd_com_itens_vem_antes_do_hospital(self):
+        self.assertEqual(modulo._blocos_cd_hospital([{"cod_produto": 1}], "cd", "hospital"), ["cd", "hospital"])
+
+
 class TestMovimentacaoEstoque(unittest.TestCase):
     def test_periodo_obrigatorio_e_coerente(self):
         validar = modulo._validar_periodo_movimentacao

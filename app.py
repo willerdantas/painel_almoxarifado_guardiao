@@ -1901,6 +1901,12 @@ def _montar_cabecalho_pdf_consumo(args):
     ]
 
 
+def _blocos_cd_hospital(itens_cd, bloco_cd, bloco_hospital):
+    # relatorios divididos em "Produtos do CD"/"Produtos do Hospital" (pdf, csv e planilha): sem
+    # nenhum item do CD no filtro, o bloco do CD nem sai (igual a tela, que esconde a sessao)
+    return ([bloco_cd] if itens_cd else []) + [bloco_hospital]
+
+
 def _montar_pdf_relatorio(titulo, linhas_cabecalho, blocos, cards=None):
     # builder generico pra um pdf de 1+ tabelas (cabecalho de texto + N tabelas em paisagem, cada
     # uma com subtitulo opcional) - usado pelos relatorios de consumo e vencidos.
@@ -2079,10 +2085,11 @@ def _gerar_pdf_consumo_resumo(args):
     return _montar_pdf_relatorio(
         "Relatório de Resumo de Consumo",
         linhas_cabecalho,
-        [
+        _blocos_cd_hospital(
+            resumo_cd["produtos"],
             _bloco_pdf_consumo_resumo("Produtos do CD", resumo_cd),
             _bloco_pdf_consumo_resumo("Produtos do Hospital", resumo_hospital),
-        ],
+        ),
     )
 
 
@@ -2329,10 +2336,11 @@ def api_consumo_csv():
     else:
         resumo_cd, resumo_hospital = _dados_consumo_resumo_por_origem(request.args)
         conteudo_csv = _escrever_csv_blocos(
-            [
+            _blocos_cd_hospital(
+                resumo_cd["produtos"],
                 ("Produtos do CD", *_linhas_consumo_resumo(resumo_cd)),
                 ("Produtos do Hospital", *_linhas_consumo_resumo(resumo_hospital)),
-            ]
+            )
         )
         nome_arquivo = "resumo_consumo.csv"
 
@@ -2361,10 +2369,11 @@ def api_consumo_xlsx():
     else:
         resumo_cd, resumo_hospital = _dados_consumo_resumo_por_origem(request.args)
         xlsx_bytes = _escrever_xlsx_blocos(
-            [
+            _blocos_cd_hospital(
+                resumo_cd["produtos"],
                 ("Produtos do CD", *_linhas_consumo_resumo(resumo_cd)),
                 ("Produtos do Hospital", *_linhas_consumo_resumo(resumo_hospital)),
-            ]
+            )
         )
         nome_arquivo = "resumo_consumo.xlsx"
 
@@ -3893,10 +3902,11 @@ def _gerar_pdf_estoque_posicao(args, data_posicao, hoje):
     return _montar_pdf_relatorio(
         f"Relatório de Posição de Estoque - {data_formatada}",
         _montar_cabecalho_pdf_estoque(args, data_posicao),
-        [
+        _blocos_cd_hospital(
+            produtos_cd,
             _bloco_pdf_estoque_posicao("Produtos do CD", produtos_cd),
             _bloco_pdf_estoque_posicao("Produtos do Hospital", produtos_hospital),
-        ],
+        ),
     )
 
 
@@ -4116,10 +4126,14 @@ def _bloco_pdf_movimentacao(titulo, itens):
 
 def _blocos_planilha_movimentacao(por_origem):
     # csv/planilha: descricao inteira (sem truncar, nao tem limite de altura de linha)
-    return [
-        (titulo, CABECALHO_MOVIMENTACAO, [_celulas_movimentacao(item, item.get("descricao_produto") or "") for item in por_origem[origem]])
-        for titulo, origem in (("Produtos do CD", "cd"), ("Produtos do Hospital", "hospital"))
-    ]
+    def bloco(titulo, itens):
+        return (titulo, CABECALHO_MOVIMENTACAO, [_celulas_movimentacao(item, item.get("descricao_produto") or "") for item in itens])
+
+    return _blocos_cd_hospital(
+        por_origem["cd"],
+        bloco("Produtos do CD", por_origem["cd"]),
+        bloco("Produtos do Hospital", por_origem["hospital"]),
+    )
 
 
 def _montar_cabecalho_pdf_movimentacao(args):
@@ -4155,10 +4169,11 @@ def api_movimentacao_estoque_pdf():
     pdf_bytes = _montar_pdf_relatorio(
         "Relatório de Movimentação de Estoque",
         _montar_cabecalho_pdf_movimentacao(request.args),
-        [
+        _blocos_cd_hospital(
+            por_origem["cd"],
             _bloco_pdf_movimentacao("Produtos do CD", por_origem["cd"]),
             _bloco_pdf_movimentacao("Produtos do Hospital", por_origem["hospital"]),
-        ],
+        ),
     )
     return Response(
         pdf_bytes,
