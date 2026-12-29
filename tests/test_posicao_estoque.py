@@ -99,11 +99,10 @@ class TestMovimentacaoAnalitica(unittest.TestCase):
                 mock.patch.object(modulo, "run_query", side_effect=[movimentos, resumo]):
             return modulo._dados_movimentacao_analitica(args)
 
-    def test_periodo_acima_do_limite_recusa(self):
-        with modulo.app.test_request_context("/"):
-            dados, erro = modulo._dados_movimentacao_analitica({"data_inicio": "2026-10-01", "data_fim": "2026-12-27"})
-        self.assertIsNone(dados)
-        self.assertIn("até 30 dias", erro)
+    def test_aceita_periodo_longo(self):
+        por_origem, erro = self.dados([], [], {"data_inicio": "2025-01-01", "data_fim": "2026-12-27"})
+        self.assertIsNone(erro)
+        self.assertEqual(por_origem, {"cd": [], "hospital": []})
 
     def test_saldo_corre_a_partir_da_qtde_inicial(self):
         movimentos = [
@@ -127,7 +126,8 @@ class TestMovimentacaoAnalitica(unittest.TestCase):
         produtos = [
             {"cod_produto": i, "cod_seplag": "1", "cod_almox": "2", "nome_produto": "LUVA <P> & CIA",
              "quantidade_inicial": 10, "valor_inicial": 20, "quantidade_entrada": 0, "valor_entrada": 0,
-             "quantidade_saida": 30, "valor_saida": 60, "movimentos": [movimento] * 30}
+             "quantidade_saida": 30, "valor_saida": 60, "quantidade_final": 7, "valor_final": 14,
+             "movimentos": [movimento] * 30}
             for i in range(20)
         ]
         bloco = modulo._bloco_pdf_movimentacao_analitica("Produtos do Hospital", produtos)
@@ -157,8 +157,12 @@ class TestMovimentacaoEstoque(unittest.TestCase):
                 {"armazem": ARMAZEM, "nome_produto": "luva"}, datetime.date(2026, 12, 1), datetime.date(2026, 12, 27)
             )
         # saldo inicial = fim do dia 30/11 (2x), periodo dos movimentos, custo medio vigente no
-        # inicio (ultima saida no ano antes de 01/12), armazem, filtro de produto
-        self.assertEqual(params, ["2026-11-30", "2026-11-30", "2026-12-01", "2026-12-27", "2026-12-01", "2026-12-01", ARMAZEM, "%luva%"])
+        # inicio (ultima saida antes de 01/12), saldo final = fim do dia 27/12, custo medio no fim
+        # (ultima saida antes de 28/12), armazem, filtro de produto
+        self.assertEqual(params, [
+            "2026-11-30", "2026-11-30", "2026-12-01", "2026-12-27", "2026-12-01", "2026-12-01",
+            "2026-12-27", "2026-12-27", "2026-12-28", "2026-12-28", ARMAZEM, "%luva%",
+        ])
         self.assertEqual(sql.count("%s"), len(params))
         self.assertIn("ea.armazem IN", sql)
 

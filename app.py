@@ -3709,6 +3709,14 @@ def api_vencidos_lotes():
     return _consulta_generica(sql, params_completo)
 
 
+def _consulta_sem_jit(sql, params):
+    # consultas de reconstrucao de saldo (varrem o diario inteiro, varias CTEs): o JIT do postgres
+    # gastava mais tempo compilando a consulta do que executando (movimentacao do hospital num mes:
+    # 9,6s com JIT, 3,9s sem). SET LOCAL so vale pra transacao dessa consulta - o resto do sistema
+    # continua com a configuracao do servidor
+    return run_query("SET LOCAL jit = off; " + sql, params)
+
+
 # saldo de cada linha de estoque (lote x armazem) no fim de um dia passado. nao existe snapshot, e
 # reconstruir PRA FRENTE (soma de entradas - saidas desde sempre) nao fecha: inventario (diario
 # tipo 'I', contagem absoluta) nao passa por entradaitem/saidaitem, e houve zeramento em massa
@@ -3980,7 +3988,7 @@ def _dados_estoque_sem_paginacao(args, origem, data_posicao=None):
         {base_from}
         ORDER BY p.nome
     """
-    return run_query(sql, params)
+    return _consulta_sem_jit(sql, params) if data_posicao else run_query(sql, params)
 
 
 def _montar_cabecalho_pdf_estoque(args, data_posicao=None):
@@ -4123,6 +4131,22 @@ SQL_MOVIMENTO_ESTOQUE_PERIODO = f"""
 """
 
 
+# custo medio de cada produto vigente numa data: o custo unitario de saida (diario S) eh o custo
+# medio do produto naquele momento, entao vale o da ultima saida antes da data (entrada e
+# inventario nao servem: o custo deles eh o preco do lote, nao o custo medio). so olha o ano
+# anterior a data - buscar no historico inteiro deixava a consulta ~8x mais lenta e pegava preco
+# de anos atras em produto parado; sem saida nesse ano, quem usa cai no custo medio atual
+# (estoquetotal). dois %s, ambos a data limite (exclusiva)
+SQL_CUSTO_MEDIO_NA_DATA = """
+    SELECT DISTINCT ON (lt_c.produto) lt_c.produto, d.custounitario
+    FROM public.diario d
+    JOIN public.estoque e_c ON e_c.estoque = d.estoque
+    JOIN public.lote lt_c ON lt_c.lote = e_c.lote
+    WHERE d.tipo = 'S' AND d._creation < %s::date AND d._creation >= (%s::date - 365)
+    ORDER BY lt_c.produto, d._creation DESC, d.diario DESC
+"""
+
+
 def _validar_periodo_movimentacao(args):
     # retorna (data_inicio, data_fim, erro) - periodo obrigatorio, sem data no futuro
     data_inicio = args.get("data_inicio")
@@ -4148,22 +4172,26 @@ def _filtros_movimentacao_estoque(args, data_inicio, data_fim):
     # do resto da tela de estoque). mesmo filtro de armazem da posicao de estoque (estoquearmazem
     # + armazem da linha de estoque). entra quem tinha estoque no inicio ou movimentou no periodo.
     # quantidade/valor seguem o diario com a data em que o movimento foi gravado (_creation) - a
-    # mesma base da reconstrucao do saldo inicial. valor inicial = quantidade inicial x custo
-    # medio do produto vigente no inicio do periodo: o custo unitario de saida (diario S) eh o
-    # custo medio do produto naquele momento, entao vale o da ultima saida antes da data inicial
-    # (entrada e inventario nao servem: o custo deles eh o preco do lote, nao o custo medio).
-    # so olha o ano anterior a data (buscar no historico inteiro deixava a consulta ~8x mais
-    # lenta); produto sem saida nesse ano cai no custo medio atual (estoquetotal)
+    # mesma base da reconstrucao do saldo inicial. qtde final = posicao real no fim da data final
+    # (mesmo numero do relatorio de posicao de estoque nesse dia) - normalmente eh inicial +
+    # entradas - saidas, mas inventario no periodo acerta o saldo sem passar por entrada/saida.
+    # valor inicial/final = quantidade x custo medio do produto vigente no inicio/fim do periodo
+    # (ver SQL_CUSTO_MEDIO_NA_DATA)
     usuario_logado = _usuario_para_filtro_armazem(_usuario_sessao())
     filtro_armazem, params_armazem = _fragmento_filtro_armazem("ea.armazem", usuario_logado, args.get("armazem"))
     condicoes, params_produto = _condicoes_produto_estoque(args)
     where = f"WHERE {' AND '.join(condicoes)}" if condicoes else ""
 
     dia_anterior = (data_inicio - datetime.timedelta(days=1)).isoformat()
+    inicio = data_inicio.isoformat()
+    fim = data_fim.isoformat()
+    dia_seguinte = (data_fim + datetime.timedelta(days=1)).isoformat()
     params = (
-        [dia_anterior, dia_anterior]
-        + [data_inicio.isoformat(), data_fim.isoformat()]
-        + [data_inicio.isoformat(), data_inicio.isoformat()]
+        [dia_anterior, dia_anterior]  # saldo_inicial
+        + [inicio, fim]  # movimento
+        + [inicio, inicio]  # custo_inicial (antes do inicio do periodo)
+        + [fim, fim]  # saldo_final
+        + [dia_seguinte, dia_seguinte]  # custo_final (ate o fim da data final)
         + params_armazem
         + params_produto
     )
@@ -4171,14 +4199,9 @@ def _filtros_movimentacao_estoque(args, data_inicio, data_fim):
     sql = f"""
         WITH saldo_inicial AS ({SQL_SALDO_ESTOQUE_NA_DATA}),
         movimento AS ({SQL_MOVIMENTO_ESTOQUE_PERIODO}),
-        custo_inicial AS (
-            SELECT DISTINCT ON (lt_c.produto) lt_c.produto, d.custounitario
-            FROM public.diario d
-            JOIN public.estoque e_c ON e_c.estoque = d.estoque
-            JOIN public.lote lt_c ON lt_c.lote = e_c.lote
-            WHERE d.tipo = 'S' AND d._creation < %s::date AND d._creation >= (%s::date - 365)
-            ORDER BY lt_c.produto, d._creation DESC, d.diario DESC
-        ),
+        custo_inicial AS ({SQL_CUSTO_MEDIO_NA_DATA}),
+        saldo_final AS ({SQL_SALDO_ESTOQUE_NA_DATA}),
+        custo_final AS ({SQL_CUSTO_MEDIO_NA_DATA}),
         por_produto AS (
             SELECT
                 lt.produto,
@@ -4187,18 +4210,21 @@ def _filtros_movimentacao_estoque(args, data_inicio, data_fim):
                 SUM(COALESCE(m.quantidade_entrada, 0)) AS quantidade_entrada,
                 SUM(COALESCE(m.valor_entrada, 0)) AS valor_entrada,
                 SUM(COALESCE(m.quantidade_saida, 0)) AS quantidade_saida,
-                SUM(COALESCE(m.valor_saida, 0)) AS valor_saida
+                SUM(COALESCE(m.valor_saida, 0)) AS valor_saida,
+                SUM(COALESCE(sf.quantidade, 0)) AS quantidade_final
             FROM public.lote lt
             JOIN public.estoque e ON e.lote = lt.lote
             JOIN public.estoquearmazem ea ON ea.produto = lt.produto AND ea.armazem = e.armazem
             LEFT JOIN saldo_inicial si ON si.estoque = e.estoque
             LEFT JOIN movimento m ON m.estoque = e.estoque
+            LEFT JOIN saldo_final sf ON sf.estoque = e.estoque
             WHERE 1=1
             {filtro_armazem}
             GROUP BY 1, 2
             HAVING SUM(COALESCE(si.quantidade, 0)) <> 0
                 OR SUM(COALESCE(m.quantidade_entrada, 0)) <> 0
                 OR SUM(COALESCE(m.quantidade_saida, 0)) <> 0
+                OR SUM(COALESCE(sf.quantidade, 0)) <> 0
         )
         SELECT
             mv.origem,
@@ -4212,11 +4238,14 @@ def _filtros_movimentacao_estoque(args, data_inicio, data_fim):
             mv.quantidade_entrada,
             mv.valor_entrada,
             mv.quantidade_saida,
-            mv.valor_saida
+            mv.valor_saida,
+            mv.quantidade_final,
+            mv.quantidade_final * COALESCE(custo_final.custounitario, et.customedio, 0) AS valor_final
         FROM por_produto mv
         JOIN public.produto p ON p.produto = mv.produto
         LEFT JOIN public.estoquetotal et ON et.produto = mv.produto
         LEFT JOIN custo_inicial ON custo_inicial.produto = mv.produto
+        LEFT JOIN custo_final ON custo_final.produto = mv.produto
         LEFT JOIN public.classe c ON p.classe = c.classe
         LEFT JOIN public.subgrupo sg ON c.subgrupo = sg.subgrupo
         {where}
@@ -4225,7 +4254,10 @@ def _filtros_movimentacao_estoque(args, data_inicio, data_fim):
     return sql, params
 
 
-CAMPOS_TOTAL_MOVIMENTACAO = ["quantidade_inicial", "valor_inicial", "quantidade_entrada", "valor_entrada", "quantidade_saida", "valor_saida"]
+CAMPOS_TOTAL_MOVIMENTACAO = [
+    "quantidade_inicial", "valor_inicial", "quantidade_entrada", "valor_entrada",
+    "quantidade_saida", "valor_saida", "quantidade_final", "valor_final",
+]
 
 
 def _dados_movimentacao_estoque(args):
@@ -4235,7 +4267,7 @@ def _dados_movimentacao_estoque(args):
         return None, erro
     sql, params = _filtros_movimentacao_estoque(args, data_inicio, data_fim)
     por_origem = {"cd": [], "hospital": []}
-    for linha in run_query(sql, params):
+    for linha in _consulta_sem_jit(sql, params):
         por_origem[linha.pop("origem")].append(linha)
     return por_origem, None
 
@@ -4262,7 +4294,10 @@ def api_movimentacao_estoque():
     )
 
 
-CABECALHO_MOVIMENTACAO = ["Cód. Seplag", "Cód. Almox", "Cód. Produto", "Produto", "Descrição", "Qtde. Inicial", "Valor Inicial", "Qtde. Entrada", "Valor Entrada", "Qtde. Saída", "Valor Saída"]
+CABECALHO_MOVIMENTACAO = [
+    "Cód. Seplag", "Cód. Almox", "Cód. Produto", "Produto", "Descrição", "Qtde. Inicial", "Valor Inicial",
+    "Qtde. Entrada", "Valor Entrada", "Qtde. Saída", "Valor Saída", "Qtde. Final", "Valor Final",
+]
 
 
 def _celulas_movimentacao(item, descricao, formatar_valor=_formatar_quantidade_pdf):
@@ -4279,12 +4314,17 @@ def _celulas_movimentacao(item, descricao, formatar_valor=_formatar_quantidade_p
         formatar_valor(item.get("valor_entrada")),
         _formatar_quantidade_pdf(item.get("quantidade_saida")),
         formatar_valor(item.get("valor_saida")),
+        _formatar_quantidade_pdf(item.get("quantidade_final")),
+        formatar_valor(item.get("valor_final")),
     ]
 
 
 def _bloco_pdf_movimentacao(titulo, itens):
+    # 13 colunas na pagina: descricao estreita, entao truncada bem mais curta que nos outros
+    # relatorios (com 120 caracteres cada linha ficava com ~10 linhas de altura) - a descricao
+    # inteira continua no csv/planilha
     linhas = [
-        _celulas_movimentacao(item, _truncar_descricao_pdf(item.get("descricao_produto")), _formatar_moeda_pdf)
+        _celulas_movimentacao(item, _truncar_descricao_pdf(item.get("descricao_produto"), 70), _formatar_moeda_pdf)
         for item in itens
     ]
     totais = _totais_movimentacao(itens)
@@ -4292,8 +4332,9 @@ def _bloco_pdf_movimentacao(titulo, itens):
         "subtitulo": titulo,
         "cabecalho_tabela": CABECALHO_MOVIMENTACAO,
         "linhas_tabela": linhas,
-        # colunas de valor largas pra linha "Total Geral" (soma de todos os produtos) nao quebrar
-        "largura_colunas": [1.5 * cm, 1.5 * cm, 1.5 * cm, 3.6 * cm, 4.9 * cm, 2.0 * cm, 2.7 * cm, 2.0 * cm, 2.7 * cm, 2.0 * cm, 2.7 * cm],
+        # colunas de quantidade/valor largas o bastante pra linha "Total Geral" (soma de todos os
+        # produtos, ex.: "R$ 46.702.696,27") nao estourar a celula
+        "largura_colunas": [1.3 * cm, 1.3 * cm, 1.3 * cm, 2.8 * cm, 2.8 * cm] + [1.9 * cm, 2.5 * cm] * 4,
         "linha_total": [
             "Total Geral", "", "", "", "",
             _formatar_quantidade_pdf(totais["quantidade_inicial"]),
@@ -4302,6 +4343,8 @@ def _bloco_pdf_movimentacao(titulo, itens):
             _formatar_moeda_pdf(totais["valor_entrada"]),
             _formatar_quantidade_pdf(totais["quantidade_saida"]),
             _formatar_moeda_pdf(totais["valor_saida"]),
+            _formatar_quantidade_pdf(totais["quantidade_final"]),
+            _formatar_moeda_pdf(totais["valor_final"]),
         ],
     }
 
@@ -4336,7 +4379,8 @@ def _montar_cabecalho_pdf_movimentacao(args):
     agora = datetime.datetime.now().strftime("%d/%m/%Y %H:%M:%S")
     return [
         f"<b>Gerado em:</b> {agora}",
-        f"<b>Período:</b> {inicio} até {fim} (Qtde./Valor Inicial = posição no início de {inicio}, a custo médio da época)",
+        f"<b>Período:</b> {inicio} até {fim} (Qtde./Valor Inicial = posição no início de {inicio}; "
+        f"Qtde./Valor Final = posição no fim de {fim}; valores a custo médio da época)",
         f"<b>Filtros aplicados:</b> {' · '.join(filtros) if filtros else 'Nenhum (todo o estoque)'}",
     ]
 
@@ -4392,9 +4436,8 @@ def api_movimentacao_estoque_xlsx():
 
 # relatorio analitico da movimentacao de estoque: cada movimento (entrada/saida) de cada item da
 # movimentacao sintetica, um embaixo do outro, com o saldo correndo a partir da Qtde. Inicial.
-# lista linha a linha (~20 mil movimentos num mes do hospital inteiro), por isso o periodo eh
-# limitado - mesmo limite do relatorio detalhado de consumo
-LIMITE_DIAS_MOVIMENTACAO_ANALITICA = 30
+# sem limite de periodo - mas eh linha a linha (~20 mil movimentos num mes do hospital inteiro,
+# ~1.000 paginas e ~35s de pdf), entao periodo longo sem filtro gera um pdf enorme e demorado
 
 
 def _sql_movimentos_analiticos(args, data_inicio, data_fim):
@@ -4451,19 +4494,17 @@ def _dados_movimentacao_analitica(args):
     data_inicio, data_fim, erro = _validar_periodo_movimentacao(args)
     if erro:
         return None, erro
-    if (data_fim - data_inicio).days > LIMITE_DIAS_MOVIMENTACAO_ANALITICA:
-        return None, f"O relatório analítico só pode ser gerado para períodos de até {LIMITE_DIAS_MOVIMENTACAO_ANALITICA} dias."
 
     sql_resumo, params_resumo = _filtros_movimentacao_estoque(args, data_inicio, data_fim)
     sql_movimentos, params_movimentos = _sql_movimentos_analiticos(args, data_inicio, data_fim)
 
     movimentos_por_produto = {}
-    for movimento in run_query(sql_movimentos, params_movimentos):
+    for movimento in _consulta_sem_jit(sql_movimentos, params_movimentos):
         chave = (movimento.pop("origem"), movimento.pop("cod_produto"))
         movimentos_por_produto.setdefault(chave, []).append(movimento)
 
     por_origem = {"cd": [], "hospital": []}
-    for item in run_query(sql_resumo, params_resumo):
+    for item in _consulta_sem_jit(sql_resumo, params_resumo):
         origem = item.pop("origem")
         movimentos = movimentos_por_produto.get((origem, item["cod_produto"]))
         if not movimentos:
@@ -4522,22 +4563,29 @@ def _bloco_pdf_movimentacao_analitica(titulo, produtos):
         ] + vazias)
         for movimento in produto["movimentos"]:
             linhas.append(_celulas_movimento_analitico(movimento, _formatar_moeda_pdf))
+        # qtde final eh a posicao real no fim do periodo; quando difere do saldo corrido, a
+        # diferenca veio de inventario/ajuste (nao passa por entrada nem saida) - fica explicito
+        saldo_corrido = produto["movimentos"][-1]["saldo"]
+        ajuste = float(produto["quantidade_final"] or 0) - saldo_corrido
+        texto_ajuste = f" (ajuste de inventário: {_formatar_quantidade_pdf(ajuste)})" if abs(ajuste) > 0.001 else ""
         destaques.append((len(linhas), "subtotal", 5))
         linhas.append([
             f"<b>Total do produto</b> · Valor Entrada: {_formatar_moeda_pdf(produto['valor_entrada'])} · "
-            f"Valor Saída: {_formatar_moeda_pdf(produto['valor_saida'])}",
+            f"Valor Saída: {_formatar_moeda_pdf(produto['valor_saida'])} · "
+            f"Qtde. Final: {_formatar_quantidade_pdf(produto['quantidade_final'])}{texto_ajuste} · "
+            f"Valor Final: {_formatar_moeda_pdf(produto['valor_final'])}",
             "", "", "", "", "",
             _formatar_quantidade_pdf(produto["quantidade_entrada"]),
             _formatar_quantidade_pdf(produto["quantidade_saida"]),
             "", "",
-            _formatar_quantidade_pdf(produto["movimentos"][-1]["saldo"]),
+            _formatar_quantidade_pdf(saldo_corrido),
         ])
 
     totais = _totais_movimentacao(produtos)
     destaques.append((len(linhas), "subtotal", 5))
     linhas.append([
         f"<b>Total Geral</b> · {len(produtos)} itens · Valor Entrada: {_formatar_moeda_pdf(totais['valor_entrada'])} · "
-        f"Valor Saída: {_formatar_moeda_pdf(totais['valor_saida'])}",
+        f"Valor Saída: {_formatar_moeda_pdf(totais['valor_saida'])} · Valor Final: {_formatar_moeda_pdf(totais['valor_final'])}",
         "", "", "", "", "",
         _formatar_quantidade_pdf(totais["quantidade_entrada"]),
         _formatar_quantidade_pdf(totais["quantidade_saida"]),

@@ -102,13 +102,14 @@
           <span class="contador-secundario" id="resumoValorInicial">Valor Inicial: R$ 0,00</span>
           <span class="contador-secundario" id="resumoValorEntrada">Valor Entrada: R$ 0,00</span>
           <span class="contador-secundario" id="resumoValorSaida">Valor Saída: R$ 0,00</span>
+          <span class="contador-secundario" id="resumoValorFinal">Valor Final: R$ 0,00</span>
           <button type="button" class="botao-filtrar secao-cabecalho-botao-fim" id="botaoGerarRelatorio">Gerar Relatório</button>
           <button type="button" class="botao-resetar" id="botaoCsv">CSV</button>
           <button type="button" class="botao-resetar" id="botaoXlsx">Planilha</button>
         </div>
         <div class="secao-cabecalho secao-cabecalho-relatorio">
           <span class="rotulo-origem-resumo">Analítico</span>
-          <span class="contador-secundario">Todas as entradas e saídas de cada item, com o saldo (até 30 dias)</span>
+          <span class="contador-secundario">Todas as entradas e saídas de cada item, com o saldo</span>
           <button type="button" class="botao-filtrar secao-cabecalho-botao-fim" id="botaoGerarRelatorioAnalitico">Gerar Relatório</button>
           <button type="button" class="botao-resetar" id="botaoCsvAnalitico">CSV</button>
           <button type="button" class="botao-resetar" id="botaoXlsxAnalitico">Planilha</button>
@@ -119,6 +120,7 @@
           <span class="contador-secundario" id="resumoCdValorInicial">Valor Inicial: R$ 0,00</span>
           <span class="contador-secundario" id="resumoCdValorEntrada">Valor Entrada: R$ 0,00</span>
           <span class="contador-secundario" id="resumoCdValorSaida">Valor Saída: R$ 0,00</span>
+          <span class="contador-secundario" id="resumoCdValorFinal">Valor Final: R$ 0,00</span>
         </div>
         <div class="secao-cabecalho secao-cabecalho-relatorio">
           <span class="rotulo-origem-resumo">Hospital</span>
@@ -126,6 +128,7 @@
           <span class="contador-secundario" id="resumoHospitalValorInicial">Valor Inicial: R$ 0,00</span>
           <span class="contador-secundario" id="resumoHospitalValorEntrada">Valor Entrada: R$ 0,00</span>
           <span class="contador-secundario" id="resumoHospitalValorSaida">Valor Saída: R$ 0,00</span>
+          <span class="contador-secundario" id="resumoHospitalValorFinal">Valor Final: R$ 0,00</span>
         </div>
       </section>
 
@@ -234,10 +237,12 @@
         const valorInicial = origens.reduce((soma, o) => soma + (o.totais.valor_inicial || 0), 0);
         const valorEntrada = origens.reduce((soma, o) => soma + (o.totais.valor_entrada || 0), 0);
         const valorSaida = origens.reduce((soma, o) => soma + (o.totais.valor_saida || 0), 0);
+        const valorFinal = origens.reduce((soma, o) => soma + (o.totais.valor_final || 0), 0);
         document.getElementById(`resumo${sufixo}Itens`).textContent = `Itens: ${itens}`;
         document.getElementById(`resumo${sufixo}ValorInicial`).textContent = `Valor Inicial: ${formatarMoeda(valorInicial)}`;
         document.getElementById(`resumo${sufixo}ValorEntrada`).textContent = `Valor Entrada: ${formatarMoeda(valorEntrada)}`;
         document.getElementById(`resumo${sufixo}ValorSaida`).textContent = `Valor Saída: ${formatarMoeda(valorSaida)}`;
+        document.getElementById(`resumo${sufixo}ValorFinal`).textContent = `Valor Final: ${formatarMoeda(valorFinal)}`;
       });
     }
 
@@ -263,6 +268,8 @@
           <td>${formatarMoeda(item.valor_entrada)}</td>
           <td>${formatarQuantidade(item.quantidade_saida)}</td>
           <td>${formatarMoeda(item.valor_saida)}</td>
+          <td>${formatarQuantidade(item.quantidade_final)}</td>
+          <td>${formatarMoeda(item.valor_final)}</td>
         </tr>`
         )
         .join("");
@@ -282,6 +289,8 @@
               <th>Valor Entrada</th>
               <th>Qtde. Saída</th>
               <th>Valor Saída</th>
+              <th>Qtde. Final</th>
+              <th>Valor Final</th>
             </tr>
           </thead>
           <tbody>${linhas}</tbody>
@@ -294,6 +303,8 @@
               <th>${formatarMoeda(totais.valor_entrada)}</th>
               <th>${formatarQuantidade(totais.quantidade_saida)}</th>
               <th>${formatarMoeda(totais.valor_saida)}</th>
+              <th>${formatarQuantidade(totais.quantidade_final)}</th>
+              <th>${formatarMoeda(totais.valor_final)}</th>
             </tr>
           </tfoot>
         </table>`;
@@ -405,25 +416,10 @@
 
     iniciarFiltroArmazem();
 
-    // analitico lista movimento por movimento (~20 mil num mes do hospital inteiro) - periodo
-    // limitado, mesmo limite validado no servidor (LIMITE_DIAS_MOVIMENTACAO_ANALITICA)
-    const LIMITE_DIAS_ANALITICO = 30;
-
-    function periodoDentroDoLimiteAnalitico() {
-      const dataInicio = document.getElementById("filtroDataInicio").value;
-      const dataFim = document.getElementById("filtroDataFim").value;
-      const dias = (new Date(dataFim) - new Date(dataInicio)) / (1000 * 60 * 60 * 24);
-      if (dias > LIMITE_DIAS_ANALITICO) {
-        alert(`O relatório analítico só pode ser gerado para períodos de até ${LIMITE_DIAS_ANALITICO} dias. Ajuste o filtro de data e tente novamente.`);
-        return false;
-      }
-      return true;
-    }
-
     // relatorio (pdf), csv e planilha saem direto do servidor, com os mesmos filtros da tela
-    function ligarBotaoExportacao(botaoId, endpoint, validacaoExtra = () => true) {
+    function ligarBotaoExportacao(botaoId, endpoint) {
       document.getElementById(botaoId).addEventListener("click", () => {
-        if (!periodoValido() || !validacaoExtra()) return;
+        if (!periodoValido()) return;
         window.open(`${endpoint}?${montarQueryFiltros().toString()}`, "_blank");
       });
     }
@@ -431,9 +427,9 @@
     ligarBotaoExportacao("botaoGerarRelatorio", "/api/movimentacao_estoque_pdf");
     ligarBotaoExportacao("botaoCsv", "/api/movimentacao_estoque_csv");
     ligarBotaoExportacao("botaoXlsx", "/api/movimentacao_estoque_xlsx");
-    ligarBotaoExportacao("botaoGerarRelatorioAnalitico", "/api/movimentacao_estoque_analitico_pdf", periodoDentroDoLimiteAnalitico);
-    ligarBotaoExportacao("botaoCsvAnalitico", "/api/movimentacao_estoque_analitico_csv", periodoDentroDoLimiteAnalitico);
-    ligarBotaoExportacao("botaoXlsxAnalitico", "/api/movimentacao_estoque_analitico_xlsx", periodoDentroDoLimiteAnalitico);
+    ligarBotaoExportacao("botaoGerarRelatorioAnalitico", "/api/movimentacao_estoque_analitico_pdf");
+    ligarBotaoExportacao("botaoCsvAnalitico", "/api/movimentacao_estoque_analitico_csv");
+    ligarBotaoExportacao("botaoXlsxAnalitico", "/api/movimentacao_estoque_analitico_xlsx");
 
     // sugestoes enquanto digita (nome, descricao, classe, subgrupo), com debounce pra nao
     // martelar a api a cada tecla - campoResposta eh o campo do json com o texto da sugestao
