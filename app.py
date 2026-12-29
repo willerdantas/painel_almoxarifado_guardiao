@@ -23,7 +23,8 @@ try:
     from reportlab.lib.pagesizes import A4, landscape
     from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
     from reportlab.lib.units import cm
-    from reportlab.platypus import SimpleDocTemplate, Table, LongTable, TableStyle, Paragraph, Spacer, PageBreak
+    from reportlab.lib.utils import simpleSplit
+    from reportlab.platypus import SimpleDocTemplate, Table, LongTable, TableStyle, Paragraph, Spacer, PageBreak, Flowable
 
     REPORTLAB_DISPONIVEL = True
 except ImportError:
@@ -1901,6 +1902,95 @@ def _montar_cabecalho_pdf_consumo(args):
     ]
 
 
+# linhas por trecho de tabela do pdf (ver _TrechoTabelaPdf) - mais ou menos uma pagina: trecho
+# maior atravessa varias paginas e eh recalculado a cada quebra; menor gera mais tabelas a toa.
+# precisa ser par (zebra das linhas continua certa de um trecho pro outro)
+LINHAS_POR_TRECHO_PDF = 40
+
+
+class _TrechoTabelaPdf(Flowable if REPORTLAB_DISPONIVEL else object):
+    # pedaco de ate LINHAS_POR_TRECHO_PDF linhas de uma tabela de relatorio. uma tabela so do
+    # reportlab com milhares de linhas fica lenta demais pra dividir entre paginas: a cada quebra
+    # ele recria o resto da tabela, copiando todos os comandos de estilo (o analitico de
+    # movimentacao, com mesclagem/fundo por produto, levava ~7 min num mes). em trechos, cada
+    # quebra so mexe no trecho atual. o cabecalho colorido so sai quando o trecho comeca no topo
+    # da pagina (ou eh o primeiro do bloco) - trecho que continua no meio da pagina segue direto,
+    # sem cabecalho repetido nem quebra de pagina forcada (antes os pedacos de 40 linhas comecavam
+    # cada um em pagina nova e sobrava meia pagina em branco). quando o trecho nao cabe, a parte
+    # que sobra vira outro trecho, que comeca no topo da pagina seguinte (com cabecalho)
+    def __init__(self, cabecalho, linhas, larguras, destaques, linha_par, cabecalho_obrigatorio):
+        super().__init__()
+        self.cabecalho = cabecalho
+        self.linhas = linhas
+        self.larguras = larguras
+        self.destaques = destaques  # (indice em linhas, tipo, ate_coluna)
+        self.linha_par = linha_par  # paridade da primeira linha no bloco, pra zebra continuar certa
+        self.cabecalho_obrigatorio = cabecalho_obrigatorio
+        self._tabela = None
+        self._com_cabecalho = True
+
+    def _montar(self, com_cabecalho):
+        deslocamento = 1 if com_cabecalho else 0
+        dados = ([self.cabecalho] if com_cabecalho else []) + self.linhas
+        zebra = [colors.white, colors.HexColor("#f2f2f2")]
+        estilo = [
+            ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#d7dde3")),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            # so faz efeito no texto simples (colunas_simples) - Paragraph usa o proprio estilo
+            ("FONTSIZE", (0, deslocamento), (-1, -1), 7),
+            ("LEADING", (0, deslocamento), (-1, -1), 9),
+        ]
+        if com_cabecalho:
+            estilo.append(("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1c2b3a")))
+        if self.linhas:
+            estilo.append(("ROWBACKGROUNDS", (0, deslocamento), (-1, -1), zebra if self.linha_par else zebra[::-1]))
+        for indice, tipo, ate_coluna in self.destaques:
+            linha = indice + deslocamento
+            if tipo == "titulo":
+                estilo.append(("SPAN", (0, linha), (-1, linha)))
+                estilo.append(("BACKGROUND", (0, linha), (-1, linha), colors.HexColor("#dce6f0")))
+            else:
+                estilo.append(("SPAN", (0, linha), (ate_coluna, linha)))
+                estilo.append(("BACKGROUND", (0, linha), (-1, linha), colors.HexColor("#c8cccf")))
+        tabela = Table(dados, colWidths=self.larguras, repeatRows=deslocamento)
+        tabela.setStyle(TableStyle(estilo))
+        return tabela
+
+    def wrap(self, largura, altura):
+        moldura = getattr(self, "_frame", None)
+        no_topo = bool(getattr(moldura, "_atTop", True))
+        com_cabecalho = self.cabecalho_obrigatorio or no_topo
+        # o frame chama wrap e logo depois split com o mesmo tamanho - remontar a tabela a cada
+        # chamada recalculava a altura de todas as linhas de novo
+        if self._tabela is None or com_cabecalho != self._com_cabecalho:
+            self._com_cabecalho = com_cabecalho
+            self._tabela = self._montar(com_cabecalho)
+        return self._tabela.wrap(largura, altura)
+
+    def split(self, largura, altura):
+        if self._tabela is None:
+            self.wrap(largura, altura)
+        partes = self._tabela.split(largura, altura)
+        if not partes:
+            return []
+        primeira = partes[0]
+        usadas = len(primeira._cellvalues) - (1 if self._com_cabecalho else 0)
+        if usadas <= 0:
+            return []
+        resto = _TrechoTabelaPdf(
+            self.cabecalho,
+            self.linhas[usadas:],
+            self.larguras,
+            [(indice - usadas, tipo, ate) for indice, tipo, ate in self.destaques if indice >= usadas],
+            self.linha_par == (usadas % 2 == 0),
+            cabecalho_obrigatorio=True,
+        )
+        return [primeira, resto]
+
+    def drawOn(self, canvas, x, y, _sW=0):
+        self._tabela.drawOn(canvas, x, y, _sW)
+
+
 def _blocos_cd_hospital(itens_cd, bloco_cd, bloco_hospital):
     # relatorios divididos em "Produtos do CD"/"Produtos do Hospital" (pdf, csv e planilha): sem
     # nenhum item do CD no filtro, o bloco do CD nem sai (igual a tela, que esconde a sessao)
@@ -1911,7 +2001,15 @@ def _montar_pdf_relatorio(titulo, linhas_cabecalho, blocos, cards=None):
     # builder generico pra um pdf de 1+ tabelas (cabecalho de texto + N tabelas em paisagem, cada
     # uma com subtitulo opcional) - usado pelos relatorios de consumo e vencidos.
     # "blocos" eh uma lista de dicts: subtitulo (opcional), cabecalho_tabela, linhas_tabela,
-    # largura_colunas, linha_total (opcional). "cards": lista opcional de (rotulo, valor) - vira uma
+    # largura_colunas, linha_total (opcional), linhas_destaque (opcional: lista de (indice em
+    # linhas_tabela, "titulo" | "subtotal", ate_coluna) - "titulo" junta a linha inteira numa
+    # celula so, com fundo azul claro; "subtotal" junta as colunas 0..ate_coluna, com fundo
+    # cinza), colunas_simples (opcional: indices de coluna desenhados como texto simples, quebrado
+    # em linhas uma vez so (simpleSplit), em vez de Paragraph - o reportlab refaz a quebra de linha
+    # do Paragraph varias vezes por celula, o que pesa em relatorio de dezenas de milhares de
+    # linhas. texto simples nao interpreta marcacao (nada de <b>, nem precisa de html.escape); so
+    # vale nas linhas fora de linhas_destaque). "cards": lista
+    # opcional de (rotulo, valor) - vira uma
     # faixa de quadros logo abaixo do cabecalho, igual aos cards da tela
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(
@@ -1963,13 +2061,14 @@ def _montar_pdf_relatorio(titulo, linhas_cabecalho, blocos, cards=None):
         elementos.append(Spacer(1, 16))
 
     # cada bloco vira uma LongTable so, com o cabecalho repetido (repeatRows) em toda pagina nova -
-    # antes os dados eram cortados em pedacos fixos de 40 linhas, cada um comecando em pagina nova:
-    # com descricao curta 40 linhas ocupavam meia pagina (resto em branco), com descricao longa
-    # passavam de uma pagina e sobrava uma "pontinha" na seguinte. LongTable divide entre paginas
-    # sem recalcular a altura de todas as linhas restantes a cada quebra (o que deixava a Table
-    # comum lenta com milhares de linhas). linha mais alta que a pagina continua impossivel de
-    # dividir - por isso a descricao vem truncada (_truncar_descricao_pdf). bloco novo com
-    # subtitulo (ex.: "Produtos do Hospital" depois de "Produtos do CD") comeca em pagina nova
+    # antes os dados eram cortados em pedacos fixos de 40 linhas, cada um comecando em pagina nova
+    # (com descricao curta sobrava meia pagina em branco). LongTable divide entre paginas sem
+    # recalcular a altura de todas as linhas restantes a cada quebra. bloco com linhas_destaque
+    # (estilo por linha, ex.: analitico de movimentacao) vira uma sequencia de _TrechoTabelaPdf -
+    # com milhares de comandos de estilo a LongTable fica quadratica. linha mais alta que a pagina
+    # continua impossivel de dividir - por isso a descricao vem truncada (_truncar_descricao_pdf).
+    # bloco novo com subtitulo (ex.: "Produtos do Hospital" depois de "Produtos do CD") comeca em
+    # pagina nova
     primeiro_bloco = True
 
     for bloco in blocos:
@@ -1981,18 +2080,47 @@ def _montar_pdf_relatorio(titulo, linhas_cabecalho, blocos, cards=None):
 
         cabecalho_formatado = [Paragraph(str(c), estilo_cabecalho_tabela) for c in bloco["cabecalho_tabela"]]
         largura_colunas = bloco["largura_colunas"]
-        corpo_formatado = [[Paragraph(str(valor), estilo_celula) for valor in linha] for linha in bloco["linhas_tabela"]]
-        dados_bloco = [cabecalho_formatado] + corpo_formatado
-        tabela = LongTable(dados_bloco, colWidths=largura_colunas, repeatRows=1)
-        estilo_tabela = [
-            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1c2b3a")),
-            ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#d7dde3")),
-            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        colunas_simples = bloco.get("colunas_simples", set())
+        destaques = bloco.get("linhas_destaque", [])
+        indices_destaque = {indice for indice, _tipo, _ate in destaques}
+        # largura util da celula = coluna - padding esquerdo/direito padrao da Table (6pt cada)
+        larguras_texto = [largura - 12 for largura in largura_colunas]
+
+        def celula(indice, coluna, valor):
+            if coluna in colunas_simples and indice not in indices_destaque:
+                return "\n".join(simpleSplit(str(valor), "Helvetica", estilo_celula.fontSize, larguras_texto[coluna]))
+            return Paragraph(str(valor), estilo_celula)
+
+        corpo_formatado = [
+            [celula(indice, coluna, valor) for coluna, valor in enumerate(linha)]
+            for indice, linha in enumerate(bloco["linhas_tabela"])
         ]
-        if len(dados_bloco) > 1:
-            estilo_tabela.append(("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f2f2f2")]))
-        tabela.setStyle(TableStyle(estilo_tabela))
-        elementos.append(tabela)
+        if not destaques:
+            tabela = LongTable([cabecalho_formatado] + corpo_formatado, colWidths=largura_colunas, repeatRows=1)
+            estilo_tabela = [
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1c2b3a")),
+                ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#d7dde3")),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("FONTSIZE", (0, 1), (-1, -1), estilo_celula.fontSize),
+                ("LEADING", (0, 1), (-1, -1), estilo_celula.leading),
+            ]
+            if corpo_formatado:
+                estilo_tabela.append(("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f2f2f2")]))
+            tabela.setStyle(TableStyle(estilo_tabela))
+            elementos.append(tabela)
+        else:
+            for inicio in range(0, len(corpo_formatado), LINHAS_POR_TRECHO_PDF):
+                fim = inicio + LINHAS_POR_TRECHO_PDF
+                elementos.append(
+                    _TrechoTabelaPdf(
+                        cabecalho_formatado,
+                        corpo_formatado[inicio:fim],
+                        largura_colunas,
+                        [(indice - inicio, tipo, ate) for indice, tipo, ate in destaques if inicio <= indice < fim],
+                        linha_par=True,  # LINHAS_POR_TRECHO_PDF eh par, a zebra continua certa
+                        cabecalho_obrigatorio=(inicio == 0),
+                    )
+                )
 
         if bloco.get("linha_total"):
             linha_total_formatada = [[Paragraph(f"<b>{valor}</b>", estilo_celula) for valor in bloco["linha_total"]]]
@@ -3600,7 +3728,8 @@ def _condicoes_produto_estoque(args):
     # filtros por produto (codigos, nome, descricao, lote, classe, subgrupo) da tela de estoque -
     # compartilhados pela lista/posicao de estoque (_filtros_estoque) e pela movimentacao de
     # estoque (_filtros_movimentacao_estoque). aliases esperados: p (produto), c (classe),
-    # sg (subgrupo). retorna (condicoes, params)
+    # sg (subgrupo). retorna (condicoes, params). sem_codigos=1: so produto sem Cód. Almox E sem
+    # Cód. Seplag (os dois vazios ou nulos) - botao "Sem Cód. Almox/Seplag" de estoque.html
     cod_seplag = args.get("cod_seplag")
     cod_almox = args.get("cod_almox")
     cod_produto = args.get("cod_produto")
@@ -3639,6 +3768,8 @@ def _condicoes_produto_estoque(args):
     if subgrupo:
         condicoes.append("sg.descricao ILIKE %s")
         params.append(f"%{subgrupo}%")
+    if args.get("sem_codigos") == "1":
+        condicoes.append("COALESCE(TRIM(p.codigo), '') = '' AND COALESCE(TRIM(p.codigoreferencia), '') = ''")
 
     return condicoes, params
 
@@ -3844,6 +3975,8 @@ def _montar_cabecalho_pdf_estoque(args, data_posicao=None):
         ("armazem", "Armazém"),
     ]
     filtros = [f"{rotulo}: {args.get(chave)}" for chave, rotulo in rotulos if args.get(chave)]
+    if args.get("sem_codigos") == "1":
+        filtros.append("Sem Cód. Almox e sem Cód. Seplag")
     agora = datetime.datetime.now().strftime("%d/%m/%Y %H:%M:%S")
 
     linhas = [f"<b>Gerado em:</b> {agora}"]
@@ -3931,19 +4064,13 @@ def api_estoque_posicao_pdf():
     )
 
 
-# movimentos (diario E/S) que entram na movimentacao de estoque: estorno gera um movimento
-# contrario (saida cancelada -> entrada de estorno apontada por saidacabecalho.estorno; entrada
-# cancelada -> saida de estorno apontada por entradacabecalho.estorno) - os dois lados do par
-# ficam de fora, senao a mesma quantidade aparece como entrada E como saida. dois %s: data
-# inicial e data final (inclusive) do periodo
-SQL_MOVIMENTO_ESTOQUE_PERIODO = """
-    SELECT
-        d.estoque,
-        SUM(d.quantidade) FILTER (WHERE d.tipo = 'E') AS quantidade_entrada,
-        SUM(d.quantidade * d.custounitario) FILTER (WHERE d.tipo = 'E') AS valor_entrada,
-        SUM(d.quantidade) FILTER (WHERE d.tipo = 'S') AS quantidade_saida,
-        SUM(d.quantidade * d.custounitario) FILTER (WHERE d.tipo = 'S') AS valor_saida
-    FROM public.diario d
+# movimentos (diario E/S) que entram na movimentacao de estoque (sintetica e analitica): estorno
+# gera um movimento contrario (saida cancelada -> entrada de estorno apontada por
+# saidacabecalho.estorno; entrada cancelada -> saida de estorno apontada por
+# entradacabecalho.estorno) - os dois lados do par ficam de fora, senao a mesma quantidade aparece
+# como entrada E como saida. JOINS vai logo depois de "FROM public.diario d"; CONDICOES (dois %s:
+# data inicial e data final, inclusive) entra no WHERE
+SQL_DIARIO_JOINS_ESTORNO = """
     LEFT JOIN public.entradacabecalho ec ON ec.entradacabecalho = d.entradacabecalho
     LEFT JOIN public.saidacabecalho sc ON sc.saidacabecalho = d.saidacabecalho
     LEFT JOIN (
@@ -3952,10 +4079,24 @@ SQL_MOVIMENTO_ESTOQUE_PERIODO = """
     LEFT JOIN (
         SELECT DISTINCT estorno FROM public.entradacabecalho WHERE status = 'E' AND estorno IS NOT NULL
     ) saida_estorno ON saida_estorno.estorno = d.saidacabecalho
-    WHERE d.tipo IN ('E', 'S')
-      AND d._creation >= %s::date AND d._creation < (%s::date + 1)
-      AND NOT (d.tipo = 'E' AND (ec.status = 'E' OR entrada_estorno.estorno IS NOT NULL))
-      AND NOT (d.tipo = 'S' AND (sc.status = 'E' OR saida_estorno.estorno IS NOT NULL))
+"""
+SQL_DIARIO_CONDICOES_PERIODO = """
+    d.tipo IN ('E', 'S')
+    AND d._creation >= %s::date AND d._creation < (%s::date + 1)
+    AND NOT (d.tipo = 'E' AND (ec.status = 'E' OR entrada_estorno.estorno IS NOT NULL))
+    AND NOT (d.tipo = 'S' AND (sc.status = 'E' OR saida_estorno.estorno IS NOT NULL))
+"""
+
+SQL_MOVIMENTO_ESTOQUE_PERIODO = f"""
+    SELECT
+        d.estoque,
+        SUM(d.quantidade) FILTER (WHERE d.tipo = 'E') AS quantidade_entrada,
+        SUM(d.quantidade * d.custounitario) FILTER (WHERE d.tipo = 'E') AS valor_entrada,
+        SUM(d.quantidade) FILTER (WHERE d.tipo = 'S') AS quantidade_saida,
+        SUM(d.quantidade * d.custounitario) FILTER (WHERE d.tipo = 'S') AS valor_saida
+    FROM public.diario d
+    {SQL_DIARIO_JOINS_ESTORNO}
+    WHERE {SQL_DIARIO_CONDICOES_PERIODO}
     GROUP BY d.estoque
 """
 
@@ -4224,6 +4365,240 @@ def api_movimentacao_estoque_xlsx():
         _escrever_xlsx_blocos(_blocos_planilha_movimentacao(por_origem)),
         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": "attachment; filename=movimentacao_estoque.xlsx"},
+    )
+
+
+# relatorio analitico da movimentacao de estoque: cada movimento (entrada/saida) de cada item da
+# movimentacao sintetica, um embaixo do outro, com o saldo correndo a partir da Qtde. Inicial.
+# lista linha a linha (~20 mil movimentos num mes do hospital inteiro), por isso o periodo eh
+# limitado - mesmo limite do relatorio detalhado de consumo
+LIMITE_DIAS_MOVIMENTACAO_ANALITICA = 30
+
+
+def _sql_movimentos_analiticos(args, data_inicio, data_fim):
+    # mesmos movimentos que a movimentacao sintetica soma (SQL_DIARIO_CONDICOES_PERIODO), com os
+    # mesmos filtros de armazem/produto (_filtros_movimentacao_estoque) - os dois relatorios tem
+    # que fechar entre si. armazem eh o da linha de estoque (onde o lote estava)
+    usuario_logado = _usuario_para_filtro_armazem(_usuario_sessao())
+    filtro_armazem, params_armazem = _fragmento_filtro_armazem("ea.armazem", usuario_logado, args.get("armazem"))
+    condicoes, params_produto = _condicoes_produto_estoque(args)
+    filtro_produto = "".join(f" AND {condicao}" for condicao in condicoes)
+
+    sql = f"""
+        SELECT
+            CASE WHEN lt.fornecedor = 13276609 THEN 'cd' ELSE 'hospital' END AS origem,
+            lt.produto AS cod_produto,
+            d.tipo,
+            to_char(d._creation, 'DD/MM/YY HH24:MI') AS data_movimentacao,
+            tm.descricao AS tipo_movimentacao,
+            CASE
+                WHEN d.tipo = 'E' THEN NULLIF(CONCAT_WS('/', ec.notafiscal::text, NULLIF(ec.serienota::text, '')), '')
+                ELSE sc.nrq::text
+            END AS documento,
+            pes.nome AS origem_destino,
+            COALESCE(pes_arm.nome, arm.sigla) AS armazem,
+            lt.lotefornecedor AS lote,
+            d.quantidade,
+            d.custounitario,
+            (d.quantidade * d.custounitario) AS valor
+        FROM public.diario d
+        {SQL_DIARIO_JOINS_ESTORNO}
+        JOIN public.estoque e ON e.estoque = d.estoque
+        JOIN public.lote lt ON lt.lote = e.lote
+        JOIN public.estoquearmazem ea ON ea.produto = lt.produto AND ea.armazem = e.armazem
+        JOIN public.produto p ON p.produto = lt.produto
+        LEFT JOIN public.classe c ON p.classe = c.classe
+        LEFT JOIN public.subgrupo sg ON c.subgrupo = sg.subgrupo
+        LEFT JOIN public.tipomovimentacao tm ON tm.tipomovimentacao = d.tipomovimentacao
+        LEFT JOIN public.pessoa pes ON pes.pessoa = COALESCE(ec.pessoa, sc.pessoa)
+        LEFT JOIN public.armazem arm ON arm.armazem = e.armazem
+        LEFT JOIN public.pessoa pes_arm ON pes_arm.pessoa = arm.pessoa
+        WHERE {SQL_DIARIO_CONDICOES_PERIODO}
+        {filtro_armazem}
+        {filtro_produto}
+        ORDER BY d._creation, d.diario
+    """
+    params = [data_inicio.isoformat(), data_fim.isoformat()] + params_armazem + params_produto
+    return sql, params
+
+
+def _dados_movimentacao_analitica(args):
+    # retorna ({"cd": [produto...], "hospital": [...]}, erro) - cada produto eh o item da
+    # movimentacao sintetica (codigos, nome, qtde inicial, totais) + "movimentos" (ordem
+    # cronologica, cada um com o saldo depois dele). so entra produto que movimentou no periodo
+    data_inicio, data_fim, erro = _validar_periodo_movimentacao(args)
+    if erro:
+        return None, erro
+    if (data_fim - data_inicio).days > LIMITE_DIAS_MOVIMENTACAO_ANALITICA:
+        return None, f"O relatório analítico só pode ser gerado para períodos de até {LIMITE_DIAS_MOVIMENTACAO_ANALITICA} dias."
+
+    sql_resumo, params_resumo = _filtros_movimentacao_estoque(args, data_inicio, data_fim)
+    sql_movimentos, params_movimentos = _sql_movimentos_analiticos(args, data_inicio, data_fim)
+
+    movimentos_por_produto = {}
+    for movimento in run_query(sql_movimentos, params_movimentos):
+        chave = (movimento.pop("origem"), movimento.pop("cod_produto"))
+        movimentos_por_produto.setdefault(chave, []).append(movimento)
+
+    por_origem = {"cd": [], "hospital": []}
+    for item in run_query(sql_resumo, params_resumo):
+        origem = item.pop("origem")
+        movimentos = movimentos_por_produto.get((origem, item["cod_produto"]))
+        if not movimentos:
+            continue
+        saldo = float(item["quantidade_inicial"] or 0)
+        for movimento in movimentos:
+            quantidade = float(movimento["quantidade"] or 0)
+            saldo += quantidade if movimento["tipo"] == "E" else -quantidade
+            movimento["saldo"] = saldo
+        por_origem[origem].append({**item, "movimentos": movimentos})
+    return por_origem, None
+
+
+# todas as colunas das linhas de movimento como texto simples no pdf (ver colunas_simples em
+# _montar_pdf_relatorio) - so as linhas de titulo/subtotal do produto usam Paragraph
+COLUNAS_SIMPLES_PDF_ANALITICO = set(range(11))
+CABECALHO_MOVIMENTO_ANALITICO = ["Data", "Tipo de Movimentação", "Documento", "Origem/Destino", "Armazém", "Lote", "Qtde. Entrada", "Qtde. Saída", "Custo Unit.", "Valor", "Saldo"]
+
+
+def _celulas_movimento_analitico(movimento, formatar_valor=_formatar_quantidade_pdf):
+    entrada = movimento["tipo"] == "E"
+    return [
+        movimento.get("data_movimentacao") or "",
+        movimento.get("tipo_movimentacao") or "",
+        movimento.get("documento") or "",
+        movimento.get("origem_destino") or "",
+        movimento.get("armazem") or "",
+        movimento.get("lote") or "",
+        _formatar_quantidade_pdf(movimento.get("quantidade")) if entrada else "",
+        "" if entrada else _formatar_quantidade_pdf(movimento.get("quantidade")),
+        formatar_valor(movimento.get("custounitario")),
+        formatar_valor(movimento.get("valor")),
+        _formatar_quantidade_pdf(movimento.get("saldo")),
+    ]
+
+
+def _bloco_pdf_movimentacao_analitica(titulo, produtos):
+    # por produto: linha de titulo (codigos, nome, qtde/valor inicial), os movimentos e uma linha
+    # de subtotal (entradas, saidas, saldo final); no fim do bloco, o total geral. titulo/subtotal
+    # viram Paragraph (marcacao <b>), por isso o texto do banco neles passa por html.escape - as
+    # linhas de movimento sao texto simples (COLUNAS_SIMPLES_PDF_ANALITICO), sem escape
+    vazias = [""] * (len(CABECALHO_MOVIMENTO_ANALITICO) - 1)
+    linhas = []
+    destaques = []
+    for produto in produtos:
+        codigos = " · ".join(
+            f"{rotulo} {produto[campo]}" for rotulo, campo in (("Seplag", "cod_seplag"), ("Almox", "cod_almox"))
+            if produto.get(campo)
+        )
+        destaques.append((len(linhas), "titulo", None))
+        linhas.append([
+            f"<b>{produto['cod_produto']} - {html.escape(produto.get('nome_produto') or '')}</b>"
+            f"{' · ' + html.escape(codigos) if codigos else ''} · "
+            f"Qtde. Inicial: {_formatar_quantidade_pdf(produto['quantidade_inicial'])} · "
+            f"Valor Inicial: {_formatar_moeda_pdf(produto['valor_inicial'])}"
+        ] + vazias)
+        for movimento in produto["movimentos"]:
+            linhas.append(_celulas_movimento_analitico(movimento, _formatar_moeda_pdf))
+        destaques.append((len(linhas), "subtotal", 5))
+        linhas.append([
+            f"<b>Total do produto</b> · Valor Entrada: {_formatar_moeda_pdf(produto['valor_entrada'])} · "
+            f"Valor Saída: {_formatar_moeda_pdf(produto['valor_saida'])}",
+            "", "", "", "", "",
+            _formatar_quantidade_pdf(produto["quantidade_entrada"]),
+            _formatar_quantidade_pdf(produto["quantidade_saida"]),
+            "", "",
+            _formatar_quantidade_pdf(produto["movimentos"][-1]["saldo"]),
+        ])
+
+    totais = _totais_movimentacao(produtos)
+    destaques.append((len(linhas), "subtotal", 5))
+    linhas.append([
+        f"<b>Total Geral</b> · {len(produtos)} itens · Valor Entrada: {_formatar_moeda_pdf(totais['valor_entrada'])} · "
+        f"Valor Saída: {_formatar_moeda_pdf(totais['valor_saida'])}",
+        "", "", "", "", "",
+        _formatar_quantidade_pdf(totais["quantidade_entrada"]),
+        _formatar_quantidade_pdf(totais["quantidade_saida"]),
+        "", "", "",
+    ])
+
+    return {
+        "subtitulo": titulo,
+        "cabecalho_tabela": CABECALHO_MOVIMENTO_ANALITICO,
+        "linhas_tabela": linhas,
+        "largura_colunas": [2.0 * cm, 3.6 * cm, 2.4 * cm, 4.0 * cm, 3.6 * cm, 2.0 * cm, 1.8 * cm, 1.8 * cm, 1.9 * cm, 2.2 * cm, 1.8 * cm],
+        "linhas_destaque": destaques,
+        "colunas_simples": COLUNAS_SIMPLES_PDF_ANALITICO,
+    }
+
+
+def _blocos_planilha_movimentacao_analitica(por_origem):
+    # csv/planilha: uma linha por movimento, com os dados do produto repetidos (da pra filtrar/
+    # ordenar direto no Excel), sem linhas de titulo/subtotal
+    cabecalho = ["Cód. Seplag", "Cód. Almox", "Cód. Produto", "Produto"] + CABECALHO_MOVIMENTO_ANALITICO
+
+    def bloco(titulo, produtos):
+        linhas = [
+            [produto.get("cod_seplag") or "", produto.get("cod_almox") or "", produto.get("cod_produto") or "",
+             produto.get("nome_produto") or ""] + _celulas_movimento_analitico(movimento)
+            for produto in produtos
+            for movimento in produto["movimentos"]
+        ]
+        return (titulo, cabecalho, linhas)
+
+    return _blocos_cd_hospital(
+        por_origem["cd"],
+        bloco("Produtos do CD", por_origem["cd"]),
+        bloco("Produtos do Hospital", por_origem["hospital"]),
+    )
+
+
+@app.route("/api/movimentacao_estoque_analitico_pdf")
+def api_movimentacao_estoque_analitico_pdf():
+    if not REPORTLAB_DISPONIVEL:
+        return jsonify({"erro": "Geração de PDF indisponível: biblioteca reportlab não instalada no servidor."}), 500
+    por_origem, erro = _dados_movimentacao_analitica(request.args)
+    if erro:
+        return jsonify({"erro": erro}), 400
+    pdf_bytes = _montar_pdf_relatorio(
+        "Relatório Analítico de Movimentação de Estoque",
+        _montar_cabecalho_pdf_movimentacao(request.args),
+        _blocos_cd_hospital(
+            por_origem["cd"],
+            _bloco_pdf_movimentacao_analitica("Produtos do CD", por_origem["cd"]),
+            _bloco_pdf_movimentacao_analitica("Produtos do Hospital", por_origem["hospital"]),
+        ),
+    )
+    return Response(
+        pdf_bytes,
+        mimetype="application/pdf",
+        headers={"Content-Disposition": "attachment; filename=movimentacao_estoque_analitico.pdf"},
+    )
+
+
+@app.route("/api/movimentacao_estoque_analitico_csv")
+def api_movimentacao_estoque_analitico_csv():
+    por_origem, erro = _dados_movimentacao_analitica(request.args)
+    if erro:
+        return jsonify({"erro": erro}), 400
+    return Response(
+        _escrever_csv_blocos(_blocos_planilha_movimentacao_analitica(por_origem)).encode("utf-8"),
+        mimetype="text/csv",
+        headers={"Content-Disposition": "attachment; filename=movimentacao_estoque_analitico.csv"},
+    )
+
+
+@app.route("/api/movimentacao_estoque_analitico_xlsx")
+def api_movimentacao_estoque_analitico_xlsx():
+    if not OPENPYXL_DISPONIVEL:
+        return jsonify({"erro": "Geração de planilha indisponível: biblioteca openpyxl não instalada no servidor."}), 500
+    por_origem, erro = _dados_movimentacao_analitica(request.args)
+    if erro:
+        return jsonify({"erro": erro}), 400
+    return Response(
+        _escrever_xlsx_blocos(_blocos_planilha_movimentacao_analitica(por_origem)),
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": "attachment; filename=movimentacao_estoque_analitico.xlsx"},
     )
 
 

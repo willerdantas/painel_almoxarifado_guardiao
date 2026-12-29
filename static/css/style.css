@@ -550,6 +550,14 @@ body {
   background: var(--cinza-claro);
 }
 
+/* botao liga/desliga de filtro (ex.: "Sem Cód. Almox/Seplag" em estoque.html) - ligado fica cheio */
+.botao-alternar.ativo,
+.botao-alternar.ativo:hover {
+  background: var(--azul-escuro);
+  border-color: var(--azul-escuro);
+  color: var(--branco);
+}
+
 .campo-autocompletar {
   position: relative;
 }

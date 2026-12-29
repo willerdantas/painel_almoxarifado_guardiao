@@ -40,6 +40,16 @@ class TestFiltrosEstoque(unittest.TestCase):
         self.assertEqual(sql.count("%s"), len(params))
 
 
+class TestFiltroSemCodigos(unittest.TestCase):
+    def test_sem_codigos_exige_almox_e_seplag_vazios(self):
+        condicoes, params = modulo._condicoes_produto_estoque({"sem_codigos": "1"})
+        self.assertEqual(condicoes, ["COALESCE(TRIM(p.codigo), '') = '' AND COALESCE(TRIM(p.codigoreferencia), '') = ''"])
+        self.assertEqual(params, [])
+
+    def test_sem_o_parametro_nao_filtra(self):
+        self.assertEqual(modulo._condicoes_produto_estoque({}), ([], []))
+
+
 class TestPdfRelatorio(unittest.TestCase):
     def test_bloco_vira_uma_tabela_so_que_enche_a_pagina(self):
         # antes cada 40 linhas comecavam pagina nova - com descricao curta sobrava meia pagina
@@ -57,6 +67,52 @@ class TestBlocosCdHospital(unittest.TestCase):
 
     def test_bloco_cd_com_itens_vem_antes_do_hospital(self):
         self.assertEqual(modulo._blocos_cd_hospital([{"cod_produto": 1}], "cd", "hospital"), ["cd", "hospital"])
+
+
+class TestMovimentacaoAnalitica(unittest.TestCase):
+    def dados(self, movimentos, resumo, args=None):
+        args = args or {"data_inicio": "2026-12-01", "data_fim": "2026-12-27"}
+        with modulo.app.test_request_context("/"), \
+                mock.patch.object(modulo, "_usuario_para_filtro_armazem", return_value=None), \
+                mock.patch.object(modulo, "run_query", side_effect=[movimentos, resumo]):
+            return modulo._dados_movimentacao_analitica(args)
+
+    def test_periodo_acima_do_limite_recusa(self):
+        with modulo.app.test_request_context("/"):
+            dados, erro = modulo._dados_movimentacao_analitica({"data_inicio": "2026-10-01", "data_fim": "2026-12-27"})
+        self.assertIsNone(dados)
+        self.assertIn("até 30 dias", erro)
+
+    def test_saldo_corre_a_partir_da_qtde_inicial(self):
+        movimentos = [
+            {"origem": "hospital", "cod_produto": 7, "tipo": "E", "quantidade": 10},
+            {"origem": "hospital", "cod_produto": 7, "tipo": "S", "quantidade": 4},
+        ]
+        resumo = [
+            {"origem": "hospital", "cod_produto": 7, "nome_produto": "LUVA", "quantidade_inicial": 5},
+            # sem movimento no periodo: nao entra no analitico
+            {"origem": "cd", "cod_produto": 8, "nome_produto": "SERINGA", "quantidade_inicial": 3},
+        ]
+        por_origem, erro = self.dados(movimentos, resumo)
+        self.assertIsNone(erro)
+        self.assertEqual(por_origem["cd"], [])
+        self.assertEqual([m["saldo"] for m in por_origem["hospital"][0]["movimentos"]], [15, 11])
+
+    def test_pdf_com_titulo_e_subtotal_por_produto_em_varias_paginas(self):
+        movimento = {"tipo": "S", "data_movimentacao": "01/12/26 08:00", "tipo_movimentacao": "SAIDA",
+                     "documento": "123", "origem_destino": "UTI & CIA", "armazem": "CENTRAL", "lote": "L1",
+                     "quantidade": 1, "custounitario": 2, "valor": 2, "saldo": 9}
+        produtos = [
+            {"cod_produto": i, "cod_seplag": "1", "cod_almox": "2", "nome_produto": "LUVA <P> & CIA",
+             "quantidade_inicial": 10, "valor_inicial": 20, "quantidade_entrada": 0, "valor_entrada": 0,
+             "quantidade_saida": 30, "valor_saida": 60, "movimentos": [movimento] * 30}
+            for i in range(20)
+        ]
+        bloco = modulo._bloco_pdf_movimentacao_analitica("Produtos do Hospital", produtos)
+        # titulo + 30 movimentos + subtotal por produto, mais o total geral
+        self.assertEqual(len(bloco["linhas_tabela"]), 20 * 32 + 1)
+        pdf = modulo._montar_pdf_relatorio("Teste", [], [bloco])
+        self.assertTrue(pdf.startswith(b"%PDF"))
 
 
 class TestMovimentacaoEstoque(unittest.TestCase):

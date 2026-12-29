@@ -107,6 +107,13 @@
           <button type="button" class="botao-resetar" id="botaoXlsx">Planilha</button>
         </div>
         <div class="secao-cabecalho secao-cabecalho-relatorio">
+          <span class="rotulo-origem-resumo">Analítico</span>
+          <span class="contador-secundario">Todas as entradas e saídas de cada item, com o saldo (até 30 dias)</span>
+          <button type="button" class="botao-filtrar secao-cabecalho-botao-fim" id="botaoGerarRelatorioAnalitico">Gerar Relatório</button>
+          <button type="button" class="botao-resetar" id="botaoCsvAnalitico">CSV</button>
+          <button type="button" class="botao-resetar" id="botaoXlsxAnalitico">Planilha</button>
+        </div>
+        <div class="secao-cabecalho secao-cabecalho-relatorio">
           <span class="rotulo-origem-resumo">CD</span>
           <span class="contador-secundario" id="resumoCdItens">Itens: 0</span>
           <span class="contador-secundario" id="resumoCdValorInicial">Valor Inicial: R$ 0,00</span>
@@ -398,10 +405,25 @@
 
     iniciarFiltroArmazem();
 
+    // analitico lista movimento por movimento (~20 mil num mes do hospital inteiro) - periodo
+    // limitado, mesmo limite validado no servidor (LIMITE_DIAS_MOVIMENTACAO_ANALITICA)
+    const LIMITE_DIAS_ANALITICO = 30;
+
+    function periodoDentroDoLimiteAnalitico() {
+      const dataInicio = document.getElementById("filtroDataInicio").value;
+      const dataFim = document.getElementById("filtroDataFim").value;
+      const dias = (new Date(dataFim) - new Date(dataInicio)) / (1000 * 60 * 60 * 24);
+      if (dias > LIMITE_DIAS_ANALITICO) {
+        alert(`O relatório analítico só pode ser gerado para períodos de até ${LIMITE_DIAS_ANALITICO} dias. Ajuste o filtro de data e tente novamente.`);
+        return false;
+      }
+      return true;
+    }
+
     // relatorio (pdf), csv e planilha saem direto do servidor, com os mesmos filtros da tela
-    function ligarBotaoExportacao(botaoId, endpoint) {
+    function ligarBotaoExportacao(botaoId, endpoint, validacaoExtra = () => true) {
       document.getElementById(botaoId).addEventListener("click", () => {
-        if (!periodoValido()) return;
+        if (!periodoValido() || !validacaoExtra()) return;
         window.open(`${endpoint}?${montarQueryFiltros().toString()}`, "_blank");
       });
     }
@@ -409,6 +431,9 @@
     ligarBotaoExportacao("botaoGerarRelatorio", "/api/movimentacao_estoque_pdf");
     ligarBotaoExportacao("botaoCsv", "/api/movimentacao_estoque_csv");
     ligarBotaoExportacao("botaoXlsx", "/api/movimentacao_estoque_xlsx");
+    ligarBotaoExportacao("botaoGerarRelatorioAnalitico", "/api/movimentacao_estoque_analitico_pdf", periodoDentroDoLimiteAnalitico);
+    ligarBotaoExportacao("botaoCsvAnalitico", "/api/movimentacao_estoque_analitico_csv", periodoDentroDoLimiteAnalitico);
+    ligarBotaoExportacao("botaoXlsxAnalitico", "/api/movimentacao_estoque_analitico_xlsx", periodoDentroDoLimiteAnalitico);
 
     // sugestoes enquanto digita (nome, descricao, classe, subgrupo), com debounce pra nao
     // martelar a api a cada tecla - campoResposta eh o campo do json com o texto da sugestao

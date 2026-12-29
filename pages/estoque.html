@@ -79,6 +79,8 @@
             <div class="grupo-botoes-filtro">
               <button type="submit" class="botao-filtrar">Filtrar</button>
               <button type="button" class="botao-resetar" id="botaoResetarFiltros">Resetar</button>
+              <button type="button" class="botao-resetar botao-alternar" id="botaoSemCodigos" aria-pressed="false"
+                title="Mostra só os itens sem Cód. Almox e sem Cód. Seplag">Sem Cód. Almox/Seplag</button>
             </div>
           </div>
         </form>
@@ -153,6 +155,16 @@
 
     document.getElementById("filtroDataPosicaoEstoque").value = dataHojeISO();
 
+    // botao liga/desliga "Sem Cód. Almox/Seplag": so itens sem os dois codigos. aplica na hora
+    // (nao espera o Filtrar) e vai junto pros relatorios que saem daqui (posicao de estoque)
+    let filtroSemCodigos = false;
+
+    function atualizarBotaoSemCodigos() {
+      const botao = document.getElementById("botaoSemCodigos");
+      botao.classList.toggle("ativo", filtroSemCodigos);
+      botao.setAttribute("aria-pressed", String(filtroSemCodigos));
+    }
+
     function montarQueryFiltros() {
       const params = new URLSearchParams();
       const codSeplag = document.getElementById("filtroCodSeplag").value.trim();
@@ -174,6 +186,7 @@
       if (classe) params.set("classe", classe);
       if (subgrupo) params.set("subgrupo", subgrupo);
       if (armazem) params.set("armazem", armazem);
+      if (filtroSemCodigos) params.set("sem_codigos", "1");
       if (identificacaoLogada()) params.set("usuario_logado", identificacaoLogada());
 
       return params;
@@ -876,8 +889,16 @@
       buscarTudo();
     });
 
+    document.getElementById("botaoSemCodigos").addEventListener("click", () => {
+      filtroSemCodigos = !filtroSemCodigos;
+      atualizarBotaoSemCodigos();
+      buscarTudo();
+    });
+
     document.getElementById("botaoResetarFiltros").addEventListener("click", () => {
       document.getElementById("formFiltros").reset();
+      filtroSemCodigos = false;
+      atualizarBotaoSemCodigos();
       esconderSugestoes();
       esconderSugestoesClasse();
       esconderSugestoesSubgrupo();
