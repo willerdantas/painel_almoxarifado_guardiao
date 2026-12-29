@@ -550,7 +550,7 @@ body {
   background: var(--cinza-claro);
 }
 
-/* botao liga/desliga de filtro (ex.: "Sem Cód. Almox/Seplag" em estoque.html) - ligado fica cheio */
+/* botao liga/desliga de filtro (ex.: "Sem Cód. Seplag" em estoque.html) - ligado fica cheio */
 .botao-alternar.ativo,
 .botao-alternar.ativo:hover {
   background: var(--azul-escuro);

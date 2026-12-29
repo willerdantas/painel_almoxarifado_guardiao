@@ -40,13 +40,35 @@ class TestFiltrosEstoque(unittest.TestCase):
         self.assertEqual(sql.count("%s"), len(params))
 
 
-class TestFiltroSemCodigos(unittest.TestCase):
-    def test_sem_codigos_exige_almox_e_seplag_vazios(self):
-        condicoes, params = modulo._condicoes_produto_estoque({"sem_codigos": "1"})
-        self.assertEqual(condicoes, ["COALESCE(TRIM(p.codigo), '') = '' AND COALESCE(TRIM(p.codigoreferencia), '') = ''"])
-        self.assertEqual(params, [])
+class TestBancoIndisponivel(unittest.TestCase):
+    def test_api_responde_json_quando_banco_recusa_conexao(self):
+        import psycopg2
+        cliente = modulo.app.test_client()
+        with cliente.session_transaction() as sessao:
+            sessao["identificacao"] = "joao"
+        erro = psycopg2.OperationalError("FATAL:  sorry, too many clients already")
+        with mock.patch.object(modulo, "_erro_conexao_banco", return_value=None), \
+                mock.patch.object(modulo, "_paginas_do_perfil", return_value=["estoque"]), \
+                mock.patch.object(modulo, "_usuario_para_filtro_armazem", side_effect=erro):
+            resposta = cliente.get("/api/estoque?origem=cd")
+        self.assertEqual(resposta.status_code, 503)
+        self.assertEqual(resposta.get_json()["erro"], modulo.MSG_BANCO_INDISPONIVEL)
 
-    def test_sem_o_parametro_nao_filtra(self):
+
+class TestFiltroSemCodigos(unittest.TestCase):
+    def test_sem_seplag(self):
+        self.assertEqual(modulo._condicoes_produto_estoque({"sem_seplag": "1"}),
+                         (["COALESCE(TRIM(p.codigoreferencia), '') = ''"], []))
+
+    def test_sem_almox(self):
+        self.assertEqual(modulo._condicoes_produto_estoque({"sem_almox": "1"}),
+                         (["COALESCE(TRIM(p.codigo), '') = ''"], []))
+
+    def test_os_dois_ligados_somam_as_condicoes(self):
+        condicoes, _params = modulo._condicoes_produto_estoque({"sem_seplag": "1", "sem_almox": "1"})
+        self.assertEqual(len(condicoes), 2)
+
+    def test_sem_os_parametros_nao_filtra(self):
         self.assertEqual(modulo._condicoes_produto_estoque({}), ([], []))
 
 

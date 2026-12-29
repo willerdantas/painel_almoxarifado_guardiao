@@ -188,6 +188,23 @@ def _usuario_sessao():
     return session.get("identificacao")
 
 
+MSG_BANCO_INDISPONIVEL = (
+    "O banco de dados não aceitou a conexão agora (limite de conexões atingido ou servidor fora do ar). "
+    "Tente novamente em instantes."
+)
+
+
+@app.errorhandler(psycopg2.OperationalError)
+def _erro_banco_indisponivel(erro):
+    # sem isso, falha ao conectar no postgres (ex.: "too many clients already", quando outro
+    # sistema esgota as conexoes do servidor) virava a pagina html de erro 500 do flask, e a tela
+    # mostrava "JSON.parse: unexpected character" em vez de dizer o que aconteceu
+    app.logger.error("Banco indisponível em %s: %s", request.path, str(erro).strip())
+    if request.path.startswith("/api/"):
+        return jsonify({"ok": False, "erro": MSG_BANCO_INDISPONIVEL, "msg": MSG_BANCO_INDISPONIVEL}), 503
+    return MSG_BANCO_INDISPONIVEL, 503
+
+
 @app.before_request
 def _exigir_sessao():
     caminho = request.path
@@ -3728,8 +3745,9 @@ def _condicoes_produto_estoque(args):
     # filtros por produto (codigos, nome, descricao, lote, classe, subgrupo) da tela de estoque -
     # compartilhados pela lista/posicao de estoque (_filtros_estoque) e pela movimentacao de
     # estoque (_filtros_movimentacao_estoque). aliases esperados: p (produto), c (classe),
-    # sg (subgrupo). retorna (condicoes, params). sem_codigos=1: so produto sem Cód. Almox E sem
-    # Cód. Seplag (os dois vazios ou nulos) - botao "Sem Cód. Almox/Seplag" de estoque.html
+    # sg (subgrupo). retorna (condicoes, params). sem_seplag=1 / sem_almox=1: so produto com o
+    # codigo vazio ou nulo - botoes "Sem Cód. Seplag" / "Sem Cód. Almox" de estoque.html (os dois
+    # ligados = sem nenhum dos dois)
     cod_seplag = args.get("cod_seplag")
     cod_almox = args.get("cod_almox")
     cod_produto = args.get("cod_produto")
@@ -3768,8 +3786,10 @@ def _condicoes_produto_estoque(args):
     if subgrupo:
         condicoes.append("sg.descricao ILIKE %s")
         params.append(f"%{subgrupo}%")
-    if args.get("sem_codigos") == "1":
-        condicoes.append("COALESCE(TRIM(p.codigo), '') = '' AND COALESCE(TRIM(p.codigoreferencia), '') = ''")
+    if args.get("sem_seplag") == "1":
+        condicoes.append("COALESCE(TRIM(p.codigoreferencia), '') = ''")
+    if args.get("sem_almox") == "1":
+        condicoes.append("COALESCE(TRIM(p.codigo), '') = ''")
 
     return condicoes, params
 
@@ -3975,8 +3995,10 @@ def _montar_cabecalho_pdf_estoque(args, data_posicao=None):
         ("armazem", "Armazém"),
     ]
     filtros = [f"{rotulo}: {args.get(chave)}" for chave, rotulo in rotulos if args.get(chave)]
-    if args.get("sem_codigos") == "1":
-        filtros.append("Sem Cód. Almox e sem Cód. Seplag")
+    if args.get("sem_seplag") == "1":
+        filtros.append("Sem Cód. Seplag")
+    if args.get("sem_almox") == "1":
+        filtros.append("Sem Cód. Almox")
     agora = datetime.datetime.now().strftime("%d/%m/%Y %H:%M:%S")
 
     linhas = [f"<b>Gerado em:</b> {agora}"]

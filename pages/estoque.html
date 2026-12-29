@@ -79,8 +79,10 @@
             <div class="grupo-botoes-filtro">
               <button type="submit" class="botao-filtrar">Filtrar</button>
               <button type="button" class="botao-resetar" id="botaoResetarFiltros">Resetar</button>
-              <button type="button" class="botao-resetar botao-alternar" id="botaoSemCodigos" aria-pressed="false"
-                title="Mostra só os itens sem Cód. Almox e sem Cód. Seplag">Sem Cód. Almox/Seplag</button>
+              <button type="button" class="botao-resetar botao-alternar" id="botaoSemSeplag" aria-pressed="false"
+                title="Mostra só os itens sem Cód. Seplag">Sem Cód. Seplag</button>
+              <button type="button" class="botao-resetar botao-alternar" id="botaoSemAlmox" aria-pressed="false"
+                title="Mostra só os itens sem Cód. Almox">Sem Cód. Almox</button>
             </div>
           </div>
         </form>
@@ -155,14 +157,18 @@
 
     document.getElementById("filtroDataPosicaoEstoque").value = dataHojeISO();
 
-    // botao liga/desliga "Sem Cód. Almox/Seplag": so itens sem os dois codigos. aplica na hora
-    // (nao espera o Filtrar) e vai junto pros relatorios que saem daqui (posicao de estoque)
-    let filtroSemCodigos = false;
+    // botoes liga/desliga "Sem Cód. Seplag" e "Sem Cód. Almox" (os dois ligados = sem nenhum dos
+    // dois). aplicam na hora (nao esperam o Filtrar) e vao junto pros relatorios que saem daqui
+    // (posicao de estoque). chave = parametro da api, valor = ligado ou nao
+    const BOTOES_SEM_CODIGO = { sem_seplag: "botaoSemSeplag", sem_almox: "botaoSemAlmox" };
+    const filtrosSemCodigo = { sem_seplag: false, sem_almox: false };
 
-    function atualizarBotaoSemCodigos() {
-      const botao = document.getElementById("botaoSemCodigos");
-      botao.classList.toggle("ativo", filtroSemCodigos);
-      botao.setAttribute("aria-pressed", String(filtroSemCodigos));
+    function atualizarBotoesSemCodigo() {
+      Object.entries(BOTOES_SEM_CODIGO).forEach(([parametro, botaoId]) => {
+        const botao = document.getElementById(botaoId);
+        botao.classList.toggle("ativo", filtrosSemCodigo[parametro]);
+        botao.setAttribute("aria-pressed", String(filtrosSemCodigo[parametro]));
+      });
     }
 
     function montarQueryFiltros() {
@@ -186,7 +192,8 @@
       if (classe) params.set("classe", classe);
       if (subgrupo) params.set("subgrupo", subgrupo);
       if (armazem) params.set("armazem", armazem);
-      if (filtroSemCodigos) params.set("sem_codigos", "1");
+      if (filtrosSemCodigo.sem_seplag) params.set("sem_seplag", "1");
+      if (filtrosSemCodigo.sem_almox) params.set("sem_almox", "1");
       if (identificacaoLogada()) params.set("usuario_logado", identificacaoLogada());
 
       return params;
@@ -828,6 +835,7 @@
       try {
         const resp = await fetch(`/api/estoque?${params.toString()}`);
         const resultado = await resp.json();
+        if (!resp.ok) throw new Error(resultado.erro || `HTTP ${resp.status}`);
         const total = resultado.total ?? 0;
 
         if (origem === "cd") {
@@ -847,7 +855,7 @@
           (novaPagina) => buscarProdutos(origem, novaPagina)
         );
       } catch (erro) {
-        container.innerHTML = `<p class="msg-vazio">Erro ao caçar dados: ${escaparHtml(erro)}</p>`;
+        container.innerHTML = `<p class="msg-vazio">Erro ao caçar dados: ${escaparHtml(erro.message || erro)}</p>`;
         document.getElementById(`areaPaginacao${prefixo}`).innerHTML = "";
       }
     }
@@ -862,6 +870,7 @@
       try {
         const resp = await fetch(`/api/estoque_valor_total?${params.toString()}`);
         const resultado = await resp.json();
+        if (!resp.ok) throw new Error(resultado.erro || `HTTP ${resp.status}`);
         document.getElementById(`valorTotalEstoque${sufixo}`).textContent = formatarMoeda(resultado.valor_total);
       } catch (erro) {
         console.error(`Erro ao carregar valor total (${origem || "total"}):`, erro);
@@ -889,16 +898,19 @@
       buscarTudo();
     });
 
-    document.getElementById("botaoSemCodigos").addEventListener("click", () => {
-      filtroSemCodigos = !filtroSemCodigos;
-      atualizarBotaoSemCodigos();
-      buscarTudo();
+    Object.entries(BOTOES_SEM_CODIGO).forEach(([parametro, botaoId]) => {
+      document.getElementById(botaoId).addEventListener("click", () => {
+        filtrosSemCodigo[parametro] = !filtrosSemCodigo[parametro];
+        atualizarBotoesSemCodigo();
+        buscarTudo();
+      });
     });
 
     document.getElementById("botaoResetarFiltros").addEventListener("click", () => {
       document.getElementById("formFiltros").reset();
-      filtroSemCodigos = false;
-      atualizarBotaoSemCodigos();
+      filtrosSemCodigo.sem_seplag = false;
+      filtrosSemCodigo.sem_almox = false;
+      atualizarBotoesSemCodigo();
       esconderSugestoes();
       esconderSugestoesClasse();
       esconderSugestoesSubgrupo();
