@@ -195,6 +195,28 @@ function formatarCnpj(cnpj) {
   return digitos.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5");
 }
 
+// contador de itens codificados no cabecalho das listas (estoque.html, movimentacao_estoque.html):
+// "Cód. Seplag: 1.885 de 2.166 (87,03%) · 281 a codificar"
+function textoContadorCodificados(rotulo, codificados, total) {
+  const qtd = Number(codificados) || 0;
+  const totalNum = Number(total) || 0;
+  const percentual = totalNum > 0
+    ? ((qtd / totalNum) * 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    : "0,00";
+  return `${rotulo}: ${formatarQuantidade(qtd)} de ${formatarQuantidade(totalNum)} (${percentual}%) · ${formatarQuantidade(totalNum - qtd)} a codificar`;
+}
+
+// "!" amarelo antes do nome do item que esta sem Cód. Seplag e/ou sem Cód. Almox - a dica (title)
+// diz qual falta. vazio quando o item tem os dois
+function iconeSemCodigo(item) {
+  const faltando = [];
+  if (!String(item.cod_seplag ?? "").trim()) faltando.push("Cód. Seplag");
+  if (!String(item.cod_almox ?? "").trim()) faltando.push("Cód. Almox");
+  if (faltando.length === 0) return "";
+  const dica = `Sem ${faltando.join(" e sem ")}`;
+  return `<span class="sinal-sem-codigo" title="${escaparHtml(dica)}" aria-label="${escaparHtml(dica)}">!</span>`;
+}
+
 // data de hoje no formato que o <input type="date"> entende
 function dataHojeISO() {
   const hoje = new Date();

@@ -118,8 +118,11 @@
         <div class="secao-cabecalho">
           <h2>Produtos do CD</h2>
           <span class="contador-secao" id="contadorProdutosCd">0</span>
-          <span class="contador-secundario" id="contadorCodSeplagCd">Cód. Seplag: 0 (0,00%)</span>
-          <span class="contador-secundario" id="contadorCodAlmoxCd">Cód. Almox: 0 (0,00%)</span>
+          <div class="legenda-cores-produtos">
+            <span class="legenda-item"><span class="sinal-sem-codigo">!</span> Sem Cód. Seplag e/ou Cód. Almox</span>
+          </div>
+          <span class="contador-secundario" id="contadorCodSeplagCd">Cód. Seplag: 0 de 0 (0,00%) · 0 a codificar</span>
+          <span class="contador-secundario" id="contadorCodAlmoxCd">Cód. Almox: 0 de 0 (0,00%) · 0 a codificar</span>
           <span class="contador-secundario" id="contadorProcedimentoSusCd">Procedimento SUS: 0 (0,00%)</span>
         </div>
         <div id="areaProdutosCd">
@@ -135,9 +138,10 @@
           <div class="legenda-cores-produtos">
             <span class="legenda-item"><span class="legenda-amostra legenda-sem-contrato"></span> Sem ata/contrato vigente</span>
             <span class="legenda-item"><span class="legenda-amostra legenda-contrato-sem-saldo"></span> Ata/contrato vigente, mas sem saldo</span>
+            <span class="legenda-item"><span class="sinal-sem-codigo">!</span> Sem Cód. Seplag e/ou Cód. Almox</span>
           </div>
-          <span class="contador-secundario" id="contadorCodSeplagHospital">Cód. Seplag: 0 (0,00%)</span>
-          <span class="contador-secundario" id="contadorCodAlmoxHospital">Cód. Almox: 0 (0,00%)</span>
+          <span class="contador-secundario" id="contadorCodSeplagHospital">Cód. Seplag: 0 de 0 (0,00%) · 0 a codificar</span>
+          <span class="contador-secundario" id="contadorCodAlmoxHospital">Cód. Almox: 0 de 0 (0,00%) · 0 a codificar</span>
           <span class="contador-secundario" id="contadorProcedimentoSusHospital">Procedimento SUS: 0 (0,00%)</span>
         </div>
         <div id="areaProdutosHospital">
@@ -288,7 +292,7 @@
           <td>${escaparHtml(linha.cod_seplag)}</td>
           <td>${escaparHtml(linha.cod_almox)}</td>
           <td>${escaparHtml(linha.cod_produto)}</td>
-          <td class="celula-quebra">${escaparHtml(linha.nome_produto)}</td>
+          <td class="celula-quebra">${iconeSemCodigo(linha)}${escaparHtml(linha.nome_produto)}</td>
           <td class="celula-quebra">${escaparHtml(linha.descricao_produto)}</td>
           <td class="celula-quebra">${escaparHtml(linha.classe)}</td>
           <td class="celula-quebra">${escaparHtml(linha.sub_grupo)}</td>
@@ -843,8 +847,8 @@
         }
 
         document.getElementById(`contadorProdutos${prefixo}`).textContent = total;
-        atualizarContadorSecundario(`contadorCodSeplag${prefixo}`, "Cód. Seplag", resultado.total_cod_seplag, total);
-        atualizarContadorSecundario(`contadorCodAlmox${prefixo}`, "Cód. Almox", resultado.total_cod_almox, total);
+        document.getElementById(`contadorCodSeplag${prefixo}`).textContent = textoContadorCodificados("Cód. Seplag", resultado.total_cod_seplag, total);
+        document.getElementById(`contadorCodAlmox${prefixo}`).textContent = textoContadorCodificados("Cód. Almox", resultado.total_cod_almox, total);
         atualizarContadorSecundario(`contadorProcedimentoSus${prefixo}`, "Procedimento SUS", resultado.total_procedimento_sus, total);
         renderizarProdutos(resultado.dados, prefixo);
         renderizarPaginacao(

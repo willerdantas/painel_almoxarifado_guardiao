@@ -136,6 +136,12 @@
         <div class="secao-cabecalho">
           <h2>Itens do CD</h2>
           <span class="contador-secao" id="contadorCd">0</span>
+          <div class="legenda-cores-produtos">
+            <span class="legenda-item"><span class="sinal-sem-codigo">!</span> Sem Cód. Seplag e/ou Cód. Almox</span>
+            <span class="legenda-item">Clique no item pra ver as movimentações</span>
+          </div>
+          <span class="contador-secundario" id="contadorCodSeplagCd">Cód. Seplag: 0 de 0 (0,00%) · 0 a codificar</span>
+          <span class="contador-secundario" id="contadorCodAlmoxCd">Cód. Almox: 0 de 0 (0,00%) · 0 a codificar</span>
         </div>
         <div id="areaItensCd">
           <p class="msg-vazio">Carregando dado, aguenta ai...</p>
@@ -147,6 +153,12 @@
         <div class="secao-cabecalho">
           <h2>Itens do Hospital</h2>
           <span class="contador-secao" id="contadorHospital">0</span>
+          <div class="legenda-cores-produtos">
+            <span class="legenda-item"><span class="sinal-sem-codigo">!</span> Sem Cód. Seplag e/ou Cód. Almox</span>
+            <span class="legenda-item">Clique no item pra ver as movimentações</span>
+          </div>
+          <span class="contador-secundario" id="contadorCodSeplagHospital">Cód. Seplag: 0 de 0 (0,00%) · 0 a codificar</span>
+          <span class="contador-secundario" id="contadorCodAlmoxHospital">Cód. Almox: 0 de 0 (0,00%) · 0 a codificar</span>
         </div>
         <div id="areaItensHospital">
           <p class="msg-vazio">Carregando dado, aguenta ai...</p>
@@ -225,6 +237,9 @@
     // aqui no navegador, sem refazer a consulta (que varre todo o historico de movimentos)
     const TAMANHO_PAGINA = 20;
     let resultadoAtual = { cd: { dados: [], totais: {} }, hospital: { dados: [], totais: {} } };
+    // filtros da ultima busca que deu certo - o detalhe de um item (clique na linha) usa estes,
+    // pra bater com a lista mostrada mesmo se o formulario foi mexido depois
+    let filtrosAplicados = "";
 
     function renderizarResumo() {
       const linhas = [
@@ -246,7 +261,9 @@
       });
     }
 
-    function renderizarTabela(itens, totais, containerId) {
+    const NUMERO_COLUNAS = 13;
+
+    function renderizarTabela(itens, totais, containerId, origem) {
       const container = document.getElementById(containerId);
       if (itens.length === 0) {
         container.innerHTML = '<p class="msg-vazio">Nenhuma movimentação encontrada, homem.</p>';
@@ -256,11 +273,11 @@
       const linhas = itens
         .map(
           (item) => `
-        <tr>
+        <tr class="linha-produto" data-produto="${escaparHtml(item.cod_produto)}" title="Clique pra ver as movimentações do item">
           <td>${escaparHtml(item.cod_seplag)}</td>
           <td>${escaparHtml(item.cod_almox)}</td>
           <td>${escaparHtml(item.cod_produto)}</td>
-          <td class="celula-quebra">${escaparHtml(item.nome_produto)}</td>
+          <td class="celula-quebra">${iconeSemCodigo(item)}${escaparHtml(item.nome_produto)}</td>
           <td class="celula-quebra">${escaparHtml(item.descricao_produto)}</td>
           <td>${formatarQuantidade(item.quantidade_inicial)}</td>
           <td>${formatarMoeda(item.valor_inicial)}</td>
@@ -308,6 +325,99 @@
             </tr>
           </tfoot>
         </table>`;
+
+      container.querySelectorAll("tr.linha-produto").forEach((linha) => {
+        linha.addEventListener("click", () => alternarMovimentosItem(linha, origem));
+      });
+    }
+
+    // clique no item: abre logo abaixo dele as entradas/saidas do periodo, com o saldo corrido a
+    // partir da Qtde. Inicial (mesmos movimentos do relatorio analitico). so um aberto por lista;
+    // clicar de novo fecha. usa os filtros da ultima busca (filtrosAplicados), nao o que estiver
+    // digitado no formulario sem ter clicado em Filtrar
+    async function alternarMovimentosItem(linha, origem) {
+      const aberto = linha.nextElementSibling?.classList.contains("linha-detalhe-movimentos");
+      const tabela = linha.closest("table");
+      tabela.querySelectorAll(".linha-detalhe-movimentos").forEach((el) => el.remove());
+      tabela.querySelectorAll(".linha-produto-ativa").forEach((el) => el.classList.remove("linha-produto-ativa"));
+      if (aberto) return;
+
+      const item = resultadoAtual[origem].dados.find((dado) => String(dado.cod_produto) === linha.dataset.produto);
+      linha.classList.add("linha-produto-ativa");
+      const detalhe = document.createElement("tr");
+      detalhe.className = "linha-detalhe-movimentos";
+      detalhe.innerHTML = `<td colspan="${NUMERO_COLUNAS}"><p class="msg-vazio">Carregando movimentações...</p></td>`;
+      linha.after(detalhe);
+
+      const params = new URLSearchParams(filtrosAplicados);
+      params.set("produto", linha.dataset.produto);
+      params.set("origem", origem);
+      try {
+        const resp = await fetch(`/api/movimentacao_estoque_item?${params.toString()}`);
+        const resultado = await resp.json();
+        if (!resp.ok) throw new Error(resultado.erro || `HTTP ${resp.status}`);
+        detalhe.querySelector("td").innerHTML = htmlMovimentosItem(item, resultado.movimentos);
+      } catch (erro) {
+        detalhe.querySelector("td").innerHTML = `<p class="msg-vazio">Erro ao caçar movimentações: ${escaparHtml(erro.message || erro)}</p>`;
+      }
+    }
+
+    function htmlMovimentosItem(item, movimentos) {
+      if (movimentos.length === 0) {
+        return '<p class="msg-vazio">Nenhuma entrada ou saída desse item no período.</p>';
+      }
+
+      let saldo = Number(item.quantidade_inicial) || 0;
+      const linhas = movimentos
+        .map((movimento) => {
+          const quantidade = Number(movimento.quantidade) || 0;
+          const entrada = movimento.tipo === "E";
+          saldo += entrada ? quantidade : -quantidade;
+          return `
+            <tr>
+              <td>${escaparHtml(movimento.data_movimentacao)}</td>
+              <td>${escaparHtml(movimento.tipo_movimentacao)}</td>
+              <td>${escaparHtml(movimento.documento)}</td>
+              <td>${escaparHtml(movimento.origem_destino)}</td>
+              <td>${escaparHtml(movimento.armazem)}</td>
+              <td>${escaparHtml(movimento.lote)}</td>
+              <td>${entrada ? formatarQuantidade(quantidade) : ""}</td>
+              <td>${entrada ? "" : formatarQuantidade(quantidade)}</td>
+              <td>${formatarMoeda(movimento.custounitario)}</td>
+              <td>${formatarMoeda(movimento.valor)}</td>
+              <td>${formatarQuantidade(saldo)}</td>
+            </tr>`;
+        })
+        .join("");
+
+      // qtde final eh a posicao real no fim do periodo - se nao bate com o saldo corrido, a
+      // diferenca veio de inventario/ajuste (nao passa por entrada nem saida)
+      const ajuste = (Number(item.quantidade_final) || 0) - saldo;
+      const textoAjuste = Math.abs(ajuste) > 0.001 ? ` (ajuste de inventário: ${formatarQuantidade(ajuste)})` : "";
+
+      return `
+        <table class="tabela-lotes">
+          <thead>
+            <tr>
+              <th>Data</th>
+              <th>Tipo de Movimentação</th>
+              <th>Documento</th>
+              <th>Origem/Destino</th>
+              <th>Armazém</th>
+              <th>Lote</th>
+              <th>Qtde. Entrada</th>
+              <th>Qtde. Saída</th>
+              <th>Custo Unit.</th>
+              <th>Valor</th>
+              <th>Saldo</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td colspan="10"><strong>Qtde. Inicial</strong></td><td><strong>${formatarQuantidade(item.quantidade_inicial)}</strong></td></tr>
+            ${linhas}
+            <tr><td colspan="10"><strong>Qtde. Final</strong>${escaparHtml(textoAjuste)}</td><td><strong>${formatarQuantidade(item.quantidade_final)}</strong></td></tr>
+          </tbody>
+        </table>`;
     }
 
     function renderizarPaginacao(total, pagina, areaId, aoTrocarPagina) {
@@ -341,7 +451,11 @@
       const inicio = (pagina - 1) * TAMANHO_PAGINA;
 
       document.getElementById(`contador${sufixo}`).textContent = dados.length;
-      renderizarTabela(dados.slice(inicio, inicio + TAMANHO_PAGINA), totais, `areaItens${sufixo}`);
+      const comSeplag = dados.filter((item) => String(item.cod_seplag ?? "").trim()).length;
+      const comAlmox = dados.filter((item) => String(item.cod_almox ?? "").trim()).length;
+      document.getElementById(`contadorCodSeplag${sufixo}`).textContent = textoContadorCodificados("Cód. Seplag", comSeplag, dados.length);
+      document.getElementById(`contadorCodAlmox${sufixo}`).textContent = textoContadorCodificados("Cód. Almox", comAlmox, dados.length);
+      renderizarTabela(dados.slice(inicio, inicio + TAMANHO_PAGINA), totais, `areaItens${sufixo}`, origem);
       renderizarPaginacao(dados.length, pagina, `areaPaginacao${sufixo}`, (novaPagina) => mostrarPagina(origem, novaPagina));
     }
 
@@ -357,12 +471,14 @@
       mostrarMensagemListas("Carregando dado, aguenta ai...");
 
       try {
-        const resp = await fetch(`/api/movimentacao_estoque?${montarQueryFiltros().toString()}`);
+        const filtros = montarQueryFiltros().toString();
+        const resp = await fetch(`/api/movimentacao_estoque?${filtros}`);
         const resultado = await resp.json();
         if (!resp.ok) {
           mostrarMensagemListas(resultado.erro || "Erro ao caçar dados.");
           return;
         }
+        filtrosAplicados = filtros;
 
         resultadoAtual = resultado;
         // sem item nenhum do CD pros filtros atuais, a sessao "Itens do CD" nem aparece

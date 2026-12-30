@@ -1246,9 +1246,30 @@ tr.linha-contrato-sem-saldo:hover {
   background: #fff6cc;
 }
 
+/* "!" amarelo antes do nome do item sem Cód. Seplag e/ou Cód. Almox (iconeSemCodigo em
+   sidebar.js) - estoque.html e movimentacao_estoque.html; tambem usado na legenda */
+.sinal-sem-codigo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: #f2c200;
+  color: #3a2f00;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  vertical-align: middle;
+  flex-shrink: 0;
+  cursor: help;
+}
+
 .linha-lotes td,
 .linha-detalhe-aditivos td,
-.linha-detalhe-itens td {
+.linha-detalhe-itens td,
+.linha-detalhe-movimentos > td {
   background: var(--cinza-claro);
   padding: 14px 14px 14px 28px;
 }

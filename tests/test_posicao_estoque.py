@@ -137,6 +137,31 @@ class TestMovimentacaoAnalitica(unittest.TestCase):
         self.assertTrue(pdf.startswith(b"%PDF"))
 
 
+class TestMovimentosDoItem(unittest.TestCase):
+    def get(self, query, movimentos=()):
+        cliente = modulo.app.test_client()
+        with cliente.session_transaction() as sessao:
+            sessao["identificacao"] = "joao"
+        with mock.patch.object(modulo, "_erro_conexao_banco", return_value=None), \
+                mock.patch.object(modulo, "_paginas_do_perfil", return_value=["estoque"]), \
+                mock.patch.object(modulo, "_usuario_para_filtro_armazem", return_value=None), \
+                mock.patch.object(modulo, "run_query", return_value=list(movimentos)) as consulta:
+            return cliente.get(f"/api/movimentacao_estoque_item?data_inicio=2026-12-01&data_fim=2026-12-27&{query}"), consulta
+
+    def test_produto_e_origem_validados(self):
+        self.assertEqual(self.get("produto=abc&origem=cd")[0].status_code, 400)
+        self.assertEqual(self.get("produto=1&origem=outra")[0].status_code, 400)
+
+    def test_filtra_pelo_codigo_exato_e_pela_origem(self):
+        resposta, consulta = self.get("produto=126187&origem=cd", [{"origem": "cd", "cod_produto": 126187, "tipo": "E"}])
+        self.assertEqual(resposta.status_code, 200)
+        self.assertEqual(resposta.get_json(), {"movimentos": [{"tipo": "E"}]})
+        sql, params = consulta.call_args[0]
+        self.assertIn("lt.produto = %s", sql)
+        self.assertIn("lt.fornecedor = 13276609", sql)
+        self.assertIn(126187, params)
+
+
 class TestMovimentacaoEstoque(unittest.TestCase):
     def test_periodo_obrigatorio_e_coerente(self):
         validar = modulo._validar_periodo_movimentacao

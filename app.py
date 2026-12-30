@@ -4440,13 +4440,22 @@ def api_movimentacao_estoque_xlsx():
 # ~1.000 paginas e ~35s de pdf), entao periodo longo sem filtro gera um pdf enorme e demorado
 
 
-def _sql_movimentos_analiticos(args, data_inicio, data_fim):
+def _sql_movimentos_analiticos(args, data_inicio, data_fim, produto=None, origem=None):
     # mesmos movimentos que a movimentacao sintetica soma (SQL_DIARIO_CONDICOES_PERIODO), com os
     # mesmos filtros de armazem/produto (_filtros_movimentacao_estoque) - os dois relatorios tem
-    # que fechar entre si. armazem eh o da linha de estoque (onde o lote estava)
+    # que fechar entre si. armazem eh o da linha de estoque (onde o lote estava). produto/origem:
+    # so um item da lista (clique na linha em movimentacao_estoque.html) - codigo exato, nao o
+    # ILIKE do filtro "Cód. Produto"
     usuario_logado = _usuario_para_filtro_armazem(_usuario_sessao())
     filtro_armazem, params_armazem = _fragmento_filtro_armazem("ea.armazem", usuario_logado, args.get("armazem"))
     condicoes, params_produto = _condicoes_produto_estoque(args)
+    if produto is not None:
+        condicoes.append("lt.produto = %s")
+        params_produto.append(produto)
+    if origem == "cd":
+        condicoes.append("lt.fornecedor = 13276609")
+    elif origem == "hospital":
+        condicoes.append("(lt.fornecedor IS NULL OR lt.fornecedor <> 13276609)")
     filtro_produto = "".join(f" AND {condicao}" for condicao in condicoes)
 
     sql = f"""
@@ -4521,6 +4530,29 @@ def _dados_movimentacao_analitica(args):
 # todas as colunas das linhas de movimento como texto simples no pdf (ver colunas_simples em
 # _montar_pdf_relatorio) - so as linhas de titulo/subtotal do produto usam Paragraph
 COLUNAS_SIMPLES_PDF_ANALITICO = set(range(11))
+@app.route("/api/movimentacao_estoque_item")
+def api_movimentacao_estoque_item():
+    # movimentos de um item da movimentacao de estoque (clique na linha), mesmo periodo/filtros
+    # da tela - o saldo corrido a tela calcula a partir da Qtde. Inicial que ela ja tem
+    data_inicio, data_fim, erro = _validar_periodo_movimentacao(request.args)
+    if erro:
+        return jsonify({"erro": erro}), 400
+    try:
+        produto = int(request.args.get("produto", ""))
+    except ValueError:
+        return jsonify({"erro": "Produto inválido."}), 400
+    origem = request.args.get("origem")
+    if origem not in ("cd", "hospital"):
+        return jsonify({"erro": "Origem inválida."}), 400
+
+    sql, params = _sql_movimentos_analiticos(request.args, data_inicio, data_fim, produto, origem)
+    movimentos = _consulta_sem_jit(sql, params)
+    for movimento in movimentos:
+        movimento.pop("origem")
+        movimento.pop("cod_produto")
+    return jsonify({"movimentos": movimentos})
+
+
 CABECALHO_MOVIMENTO_ANALITICO = ["Data", "Tipo de Movimentação", "Documento", "Origem/Destino", "Armazém", "Lote", "Qtde. Entrada", "Qtde. Saída", "Custo Unit.", "Valor", "Saldo"]
 
 
