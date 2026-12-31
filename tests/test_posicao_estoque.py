@@ -28,6 +28,19 @@ class TestFiltrosEstoque(unittest.TestCase):
         self.assertIn("SUM(e.quantidade)", sql)
         self.assertEqual(params, [ARMAZEM, "%luva%"])
 
+    def test_lista_da_tela_inclui_zerados_com_movimento_recente(self):
+        with modulo.app.test_request_context("/"), \
+                mock.patch.object(modulo, "_usuario_para_filtro_armazem", return_value=None):
+            sql, params = modulo._filtros_estoque({"armazem": ARMAZEM}, incluir_zerados_recentes=True)
+        self.assertIn("INTERVAL '6 months'", sql)
+        self.assertIn("SUM(e.quantidade) > 0 OR MAX(mov_recente.ultima) IS NOT NULL", sql)
+        self.assertEqual(params, [ARMAZEM])
+
+    def test_posicao_e_valor_total_continuam_so_com_estoque(self):
+        sql, _params = self.filtros()
+        self.assertNotIn("mov_recente", sql)
+        self.assertIn("HAVING SUM(e.quantidade) > 0\n", sql)
+
     def test_posicao_passada_aplica_mesmo_filtro_de_armazem(self):
         # antes a data passada tinha consulta propria (regressao por entradaitem/saidaitem) que
         # listava produto que ja tinha saido do armazem

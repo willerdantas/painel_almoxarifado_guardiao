@@ -120,6 +120,7 @@
           <span class="contador-secao" id="contadorProdutosCd">0</span>
           <div class="legenda-cores-produtos">
             <span class="legenda-item"><span class="sinal-sem-codigo">!</span> Sem Cód. Seplag e/ou Cód. Almox</span>
+            <span class="legenda-item"><span class="etiqueta-estoque-zerado">Zerado</span> Sem estoque, com movimentação nos últimos 6 meses</span>
           </div>
           <span class="contador-secundario" id="contadorCodSeplagCd">Cód. Seplag: 0 de 0 (0,00%) · 0 a codificar</span>
           <span class="contador-secundario" id="contadorCodAlmoxCd">Cód. Almox: 0 de 0 (0,00%) · 0 a codificar</span>
@@ -139,6 +140,7 @@
             <span class="legenda-item"><span class="legenda-amostra legenda-sem-contrato"></span> Sem ata/contrato vigente</span>
             <span class="legenda-item"><span class="legenda-amostra legenda-contrato-sem-saldo"></span> Ata/contrato vigente, mas sem saldo</span>
             <span class="legenda-item"><span class="sinal-sem-codigo">!</span> Sem Cód. Seplag e/ou Cód. Almox</span>
+            <span class="legenda-item"><span class="etiqueta-estoque-zerado">Zerado</span> Sem estoque, com movimentação nos últimos 6 meses</span>
           </div>
           <span class="contador-secundario" id="contadorCodSeplagHospital">Cód. Seplag: 0 de 0 (0,00%) · 0 a codificar</span>
           <span class="contador-secundario" id="contadorCodAlmoxHospital">Cód. Almox: 0 de 0 (0,00%) · 0 a codificar</span>
@@ -298,7 +300,7 @@
           <td class="celula-quebra">${escaparHtml(linha.sub_grupo)}</td>
           <td>${escaparHtml(linha.apresentacao)}</td>
           <td${estiloProcedimentoSus}>${escaparHtml(linha.procedimento_sus)}</td>
-          <td>${formatarQuantidade(linha.total_estoque, CASAS_DECIMAIS_ESTOQUE)}</td>
+          <td>${formatarQuantidade(linha.total_estoque, CASAS_DECIMAIS_ESTOQUE)}${etiquetaEstoqueZerado(linha)}</td>
           <td>${formatarMoeda(linha.custo_medio, CASAS_DECIMAIS_ESTOQUE)}</td>
           <td>${formatarMoeda(linha.valor_total, CASAS_DECIMAIS_ESTOQUE)}</td>
         </tr>
@@ -594,6 +596,14 @@
             <tbody>${linhas}</tbody>
           </table>
         </div>`;
+    }
+
+    // produto com estoque zerado que aparece na lista por ter movimentado nos ultimos 6 meses
+    // (ver MESES_MOVIMENTACAO_ESTOQUE_ZERADO no servidor) - etiqueta com a data do ultimo movimento
+    function etiquetaEstoqueZerado(linha) {
+      if (Number(linha.total_estoque) > 0) return "";
+      const ultima = linha.ultima_movimentacao ? ` · últ. mov. ${escaparHtml(linha.ultima_movimentacao)}` : "";
+      return ` <span class="etiqueta-estoque-zerado" title="Sem estoque, mas com movimentação nos últimos 6 meses">Zerado${ultima}</span>`;
     }
 
     // check verde quando estoque + saldo em contrato cobre a meta, alerta vermelho quando nao cobre

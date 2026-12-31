@@ -1246,6 +1246,20 @@ tr.linha-contrato-sem-saldo:hover {
   background: #fff6cc;
 }
 
+/* etiqueta na coluna "Total em Estoque" do produto zerado que aparece na lista por ter
+   movimentado nos ultimos 6 meses (estoque.html) - tambem usada na legenda */
+.etiqueta-estoque-zerado {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 6px;
+  border-radius: 10px;
+  background: #e3e7eb;
+  color: #3d4b59;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 /* "!" amarelo antes do nome do item sem Cód. Seplag e/ou Cód. Almox (iconeSemCodigo em
    sidebar.js) - estoque.html e movimentacao_estoque.html; tambem usado na legenda */
 .sinal-sem-codigo {

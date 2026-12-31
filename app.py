@@ -3820,10 +3820,17 @@ def _condicoes_produto_estoque(args):
     return condicoes, params
 
 
-def _filtros_estoque(args, data_posicao=None):
+# lista do controle de estoque (/api/estoque) tambem mostra produto com estoque zerado que teve
+# alguma movimentacao (entrada, saida ou inventario) nesse periodo pra tras
+MESES_MOVIMENTACAO_ESTOQUE_ZERADO = 6
+
+
+def _filtros_estoque(args, data_posicao=None, incluir_zerados_recentes=False):
     # monta o WHERE/FROM comuns a /api/estoque (paginado) e ao relatorio de posicao de estoque
     # (pdf, sem paginacao) - so lista quem tem estoque > 0 (soma de todos os lotes, sem separar
-    # por lote). origem do lote: "cd" = fornecedor 13276609 (CENTRO DE DISTRIBUICAO SESA / C.D
+    # por lote). incluir_zerados_recentes: tambem quem esta zerado mas movimentou nos ultimos
+    # MESES_MOVIMENTACAO_ESTOQUE_ZERADO meses (so a lista da tela; posicao/valor total nao) -
+    # est.ultima_movimentacao vem preenchida nesse caso. origem do lote: "cd" = fornecedor 13276609 (CENTRO DE DISTRIBUICAO SESA / C.D
     # SESA), "hospital" = qualquer outro fornecedor (ou sem fornecedor). data_posicao (dia
     # passado, "AAAA-MM-DD"): quantidade vem de SQL_SALDO_ESTOQUE_NA_DATA em vez do saldo atual -
     # mesmos filtros (inclusive armazem) nos dois casos
@@ -3851,6 +3858,22 @@ def _filtros_estoque(args, data_posicao=None):
         join_saldo = ""
         coluna_quantidade = "e.quantidade"
         params_saldo = []
+    if incluir_zerados_recentes:
+        # ultimo movimento de cada linha de estoque dentro da janela - quem nao aparece aqui nao
+        # movimentou nesse periodo
+        join_movimento = f"""
+            LEFT JOIN (
+                SELECT d.estoque, MAX(d._creation) AS ultima
+                FROM public.diario d
+                WHERE d._creation >= CURRENT_DATE - INTERVAL '{MESES_MOVIMENTACAO_ESTOQUE_ZERADO} months'
+                GROUP BY d.estoque
+            ) mov_recente ON mov_recente.estoque = e.estoque"""
+        coluna_ultima = "MAX(mov_recente.ultima)"
+        condicao_total = f"SUM({coluna_quantidade}) > 0 OR MAX(mov_recente.ultima) IS NOT NULL"
+    else:
+        join_movimento = ""
+        coluna_ultima = "NULL::timestamp"
+        condicao_total = f"SUM({coluna_quantidade}) > 0"
     params_completo = params_saldo + params_armazem + params
 
     filtro_origem = ""
@@ -3862,16 +3885,17 @@ def _filtros_estoque(args, data_posicao=None):
     base_from = f"""
         FROM public.produto p
         JOIN (
-            SELECT lt.produto, SUM({coluna_quantidade}) AS total
+            SELECT lt.produto, SUM({coluna_quantidade}) AS total, {coluna_ultima} AS ultima_movimentacao
             FROM public.lote lt
             JOIN public.estoque e ON e.lote = lt.lote
             JOIN public.estoquearmazem ea ON ea.produto = lt.produto AND ea.armazem = e.armazem
             {join_saldo}
+            {join_movimento}
             WHERE 1=1
             {filtro_armazem_usuario}
             {filtro_origem}
             GROUP BY lt.produto
-            HAVING SUM({coluna_quantidade}) > 0
+            HAVING {condicao_total}
         ) est ON est.produto = p.produto
         LEFT JOIN public.classe c ON p.classe = c.classe
         LEFT JOIN public.subgrupo sg ON c.subgrupo = sg.subgrupo
@@ -3905,7 +3929,7 @@ COLUNAS_ORDENACAO_ESTOQUE = {
 
 @app.route("/api/estoque")
 def api_estoque():
-    base_from, params_completo = _filtros_estoque(request.args)
+    base_from, params_completo = _filtros_estoque(request.args, incluir_zerados_recentes=True)
     try:
         pagina = max(int(request.args.get("pagina", 1)), 1)
     except ValueError:
@@ -3937,6 +3961,7 @@ def api_estoque():
                     est.total AS total_estoque,
                     et.customedio AS custo_medio,
                     (est.total * et.customedio) AS valor_total,
+                    to_char(est.ultima_movimentacao, 'DD/MM/YY') AS ultima_movimentacao,
                     {SQL_PRODUTO_TEM_CONTRATO_VALIDO} AS tem_contrato
                 {base_from}
             )
@@ -3957,7 +3982,7 @@ def api_estoque():
                     ) pagina
                 ), '[]'::json) AS dados_json
         """
-        resultado = run_query(sql_dados, params_completo + [tamanho_pagina, offset])[0]
+        resultado = _consulta_sem_jit(sql_dados, params_completo + [tamanho_pagina, offset])[0]
         return jsonify(
             {
                 "dados": resultado["dados_json"],
