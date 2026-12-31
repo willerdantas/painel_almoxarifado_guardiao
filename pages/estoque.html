@@ -298,9 +298,9 @@
           <td class="celula-quebra">${escaparHtml(linha.sub_grupo)}</td>
           <td>${escaparHtml(linha.apresentacao)}</td>
           <td${estiloProcedimentoSus}>${escaparHtml(linha.procedimento_sus)}</td>
-          <td>${formatarQuantidade(linha.total_estoque)}</td>
-          <td>${formatarMoeda(linha.custo_medio)}</td>
-          <td>${formatarMoeda(linha.valor_total)}</td>
+          <td>${formatarQuantidade(linha.total_estoque, CASAS_DECIMAIS_ESTOQUE)}</td>
+          <td>${formatarMoeda(linha.custo_medio, CASAS_DECIMAIS_ESTOQUE)}</td>
+          <td>${formatarMoeda(linha.valor_total, CASAS_DECIMAIS_ESTOQUE)}</td>
         </tr>
         <tr class="linha-acoes">
           <td colspan="${NUMERO_COLUNAS}">
@@ -568,9 +568,9 @@
           <td>${escaparHtml(item.nome_fantasia)}</td>
           <td>${escaparHtml(item.lote)}</td>
           <td>${escaparHtml(item.validade)}</td>
-          <td>${formatarQuantidade(item.quantidade)}</td>
-          <td>${formatarMoeda(item.custo_medio)}</td>
-          <td>${formatarMoeda(item.valor_total)}</td>
+          <td>${formatarQuantidade(item.quantidade, CASAS_DECIMAIS_ESTOQUE)}</td>
+          <td>${formatarMoeda(item.custo_medio, CASAS_DECIMAIS_ESTOQUE)}</td>
+          <td>${formatarMoeda(item.valor_total, CASAS_DECIMAIS_ESTOQUE)}</td>
         </tr>`
         )
         .join("");
@@ -600,11 +600,11 @@
     // meta zerada = nao configurada, entao nao faz sentido marcar nem check nem alerta
     function marcarSuficiencia(valor, ok) {
       if (!(Number(valor) > 0)) {
-        return formatarQuantidade(valor);
+        return formatarQuantidade(valor, CASAS_DECIMAIS_ESTOQUE);
       }
       const simbolo = ok ? "✓" : "⚠";
       const cor = ok ? "#2e9e44" : "var(--vermelho)";
-      return `${formatarQuantidade(valor)} <span style="color: ${cor}; font-weight: 700;">${simbolo}</span>`;
+      return `${formatarQuantidade(valor, CASAS_DECIMAIS_ESTOQUE)} <span style="color: ${cor}; font-weight: 700;">${simbolo}</span>`;
     }
 
     function montarTabelaAbastecimento(dados) {
@@ -617,10 +617,10 @@
           (item) => `
         <tr>
           <td>${escaparHtml(item.nome_armazem)}</td>
-          <td>${formatarQuantidade(item.total_estoque)}</td>
-          <td>${item.consumo_medio !== null && item.consumo_medio !== undefined ? formatarQuantidade(item.consumo_medio) : "—"}</td>
-          <td>${formatarQuantidade(item.saldo_ata)}</td>
-          <td>${formatarQuantidade(item.saldo_contrato)}</td>
+          <td>${formatarQuantidade(item.total_estoque, CASAS_DECIMAIS_ESTOQUE)}</td>
+          <td>${item.consumo_medio !== null && item.consumo_medio !== undefined ? formatarQuantidade(item.consumo_medio, CASAS_DECIMAIS_ESTOQUE) : "—"}</td>
+          <td>${formatarQuantidade(item.saldo_ata, CASAS_DECIMAIS_ESTOQUE)}</td>
+          <td>${formatarQuantidade(item.saldo_contrato, CASAS_DECIMAIS_ESTOQUE)}</td>
           <td>${marcarSuficiencia(item.estoque_minimo, item.minimo_ok)}</td>
           <td>${marcarSuficiencia(item.estoque_seguranca, item.seguranca_ok)}</td>
           <td>${marcarSuficiencia(item.ponto_ressuprimento, item.ressuprimento_ok)}</td>
@@ -665,7 +665,7 @@
           <td>${escaparHtml(item.nome_armazem)}</td>
           <td>${escaparHtml(item.lote)}</td>
           <td>${escaparHtml(item.validade)}</td>
-          <td>${formatarQuantidade(item.quantidade)}</td>
+          <td>${formatarQuantidade(item.quantidade, CASAS_DECIMAIS_ESTOQUE)}</td>
           <td>${escaparHtml(item.data_ultima_saida ?? "—")}</td>
         </tr>`
         )
@@ -750,9 +750,9 @@
           <td class="celula-quebra">${escaparHtml(item.nome_fantasia)}</td>
           <td>${escaparHtml(item.data_fim)}</td>
           <td>${escaparHtml(item.prazo)}</td>
-          <td>${formatarQuantidade(item.quantidade_total)}</td>
-          <td>${formatarMoeda(item.valor_unitario)}</td>
-          <td>${formatarQuantidade(item.saldo)}</td>
+          <td>${formatarQuantidade(item.quantidade_total, CASAS_DECIMAIS_ESTOQUE)}</td>
+          <td>${formatarMoeda(item.valor_unitario, CASAS_DECIMAIS_ESTOQUE)}</td>
+          <td>${formatarQuantidade(item.saldo, CASAS_DECIMAIS_ESTOQUE)}</td>
         </tr>`
         )
         .join("");
@@ -875,7 +875,7 @@
         const resp = await fetch(`/api/estoque_valor_total?${params.toString()}`);
         const resultado = await resp.json();
         if (!resp.ok) throw new Error(resultado.erro || `HTTP ${resp.status}`);
-        document.getElementById(`valorTotalEstoque${sufixo}`).textContent = formatarMoeda(resultado.valor_total);
+        document.getElementById(`valorTotalEstoque${sufixo}`).textContent = formatarMoeda(resultado.valor_total, CASAS_DECIMAIS_ESTOQUE);
       } catch (erro) {
         console.error(`Erro ao carregar valor total (${origem || "total"}):`, erro);
       }

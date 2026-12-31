@@ -254,10 +254,10 @@
         const valorSaida = origens.reduce((soma, o) => soma + (o.totais.valor_saida || 0), 0);
         const valorFinal = origens.reduce((soma, o) => soma + (o.totais.valor_final || 0), 0);
         document.getElementById(`resumo${sufixo}Itens`).textContent = `Itens: ${itens}`;
-        document.getElementById(`resumo${sufixo}ValorInicial`).textContent = `Valor Inicial: ${formatarMoeda(valorInicial)}`;
-        document.getElementById(`resumo${sufixo}ValorEntrada`).textContent = `Valor Entrada: ${formatarMoeda(valorEntrada)}`;
-        document.getElementById(`resumo${sufixo}ValorSaida`).textContent = `Valor Saída: ${formatarMoeda(valorSaida)}`;
-        document.getElementById(`resumo${sufixo}ValorFinal`).textContent = `Valor Final: ${formatarMoeda(valorFinal)}`;
+        document.getElementById(`resumo${sufixo}ValorInicial`).textContent = `Valor Inicial: ${formatarMoeda(valorInicial, CASAS_DECIMAIS_ESTOQUE)}`;
+        document.getElementById(`resumo${sufixo}ValorEntrada`).textContent = `Valor Entrada: ${formatarMoeda(valorEntrada, CASAS_DECIMAIS_ESTOQUE)}`;
+        document.getElementById(`resumo${sufixo}ValorSaida`).textContent = `Valor Saída: ${formatarMoeda(valorSaida, CASAS_DECIMAIS_ESTOQUE)}`;
+        document.getElementById(`resumo${sufixo}ValorFinal`).textContent = `Valor Final: ${formatarMoeda(valorFinal, CASAS_DECIMAIS_ESTOQUE)}`;
       });
     }
 
@@ -279,14 +279,14 @@
           <td>${escaparHtml(item.cod_produto)}</td>
           <td class="celula-quebra">${iconeSemCodigo(item)}${escaparHtml(item.nome_produto)}</td>
           <td class="celula-quebra">${escaparHtml(item.descricao_produto)}</td>
-          <td>${formatarQuantidade(item.quantidade_inicial)}</td>
-          <td>${formatarMoeda(item.valor_inicial)}</td>
-          <td>${formatarQuantidade(item.quantidade_entrada)}</td>
-          <td>${formatarMoeda(item.valor_entrada)}</td>
-          <td>${formatarQuantidade(item.quantidade_saida)}</td>
-          <td>${formatarMoeda(item.valor_saida)}</td>
-          <td>${formatarQuantidade(item.quantidade_final)}</td>
-          <td>${formatarMoeda(item.valor_final)}</td>
+          <td>${formatarQuantidade(item.quantidade_inicial, CASAS_DECIMAIS_ESTOQUE)}</td>
+          <td>${formatarMoeda(item.valor_inicial, CASAS_DECIMAIS_ESTOQUE)}</td>
+          <td>${formatarQuantidade(item.quantidade_entrada, CASAS_DECIMAIS_ESTOQUE)}</td>
+          <td>${formatarMoeda(item.valor_entrada, CASAS_DECIMAIS_ESTOQUE)}</td>
+          <td>${formatarQuantidade(item.quantidade_saida, CASAS_DECIMAIS_ESTOQUE)}</td>
+          <td>${formatarMoeda(item.valor_saida, CASAS_DECIMAIS_ESTOQUE)}</td>
+          <td>${formatarQuantidade(item.quantidade_final, CASAS_DECIMAIS_ESTOQUE)}</td>
+          <td>${formatarMoeda(item.valor_final, CASAS_DECIMAIS_ESTOQUE)}</td>
         </tr>`
         )
         .join("");
@@ -314,14 +314,14 @@
           <tfoot>
             <tr>
               <th colspan="5">Total Geral</th>
-              <th>${formatarQuantidade(totais.quantidade_inicial)}</th>
-              <th>${formatarMoeda(totais.valor_inicial)}</th>
-              <th>${formatarQuantidade(totais.quantidade_entrada)}</th>
-              <th>${formatarMoeda(totais.valor_entrada)}</th>
-              <th>${formatarQuantidade(totais.quantidade_saida)}</th>
-              <th>${formatarMoeda(totais.valor_saida)}</th>
-              <th>${formatarQuantidade(totais.quantidade_final)}</th>
-              <th>${formatarMoeda(totais.valor_final)}</th>
+              <th>${formatarQuantidade(totais.quantidade_inicial, CASAS_DECIMAIS_ESTOQUE)}</th>
+              <th>${formatarMoeda(totais.valor_inicial, CASAS_DECIMAIS_ESTOQUE)}</th>
+              <th>${formatarQuantidade(totais.quantidade_entrada, CASAS_DECIMAIS_ESTOQUE)}</th>
+              <th>${formatarMoeda(totais.valor_entrada, CASAS_DECIMAIS_ESTOQUE)}</th>
+              <th>${formatarQuantidade(totais.quantidade_saida, CASAS_DECIMAIS_ESTOQUE)}</th>
+              <th>${formatarMoeda(totais.valor_saida, CASAS_DECIMAIS_ESTOQUE)}</th>
+              <th>${formatarQuantidade(totais.quantidade_final, CASAS_DECIMAIS_ESTOQUE)}</th>
+              <th>${formatarMoeda(totais.valor_final, CASAS_DECIMAIS_ESTOQUE)}</th>
             </tr>
           </tfoot>
         </table>`;
@@ -381,11 +381,11 @@
               <td>${escaparHtml(movimento.origem_destino)}</td>
               <td>${escaparHtml(movimento.armazem)}</td>
               <td>${escaparHtml(movimento.lote)}</td>
-              <td>${entrada ? formatarQuantidade(quantidade) : ""}</td>
-              <td>${entrada ? "" : formatarQuantidade(quantidade)}</td>
-              <td>${formatarMoeda(movimento.custounitario)}</td>
-              <td>${formatarMoeda(movimento.valor)}</td>
-              <td>${formatarQuantidade(saldo)}</td>
+              <td>${entrada ? formatarQuantidade(quantidade, CASAS_DECIMAIS_ESTOQUE) : ""}</td>
+              <td>${entrada ? "" : formatarQuantidade(quantidade, CASAS_DECIMAIS_ESTOQUE)}</td>
+              <td>${formatarMoeda(movimento.custounitario, CASAS_DECIMAIS_ESTOQUE)}</td>
+              <td>${formatarMoeda(movimento.valor, CASAS_DECIMAIS_ESTOQUE)}</td>
+              <td>${formatarQuantidade(saldo, CASAS_DECIMAIS_ESTOQUE)}</td>
             </tr>`;
         })
         .join("");
@@ -393,7 +393,7 @@
       // qtde final eh a posicao real no fim do periodo - se nao bate com o saldo corrido, a
       // diferenca veio de inventario/ajuste (nao passa por entrada nem saida)
       const ajuste = (Number(item.quantidade_final) || 0) - saldo;
-      const textoAjuste = Math.abs(ajuste) > 0.001 ? ` (ajuste de inventário: ${formatarQuantidade(ajuste)})` : "";
+      const textoAjuste = Math.abs(ajuste) > 0.001 ? ` (ajuste de inventário: ${formatarQuantidade(ajuste, CASAS_DECIMAIS_ESTOQUE)})` : "";
 
       return `
         <table class="tabela-lotes">
@@ -413,9 +413,9 @@
             </tr>
           </thead>
           <tbody>
-            <tr><td colspan="10"><strong>Qtde. Inicial</strong></td><td><strong>${formatarQuantidade(item.quantidade_inicial)}</strong></td></tr>
+            <tr><td colspan="10"><strong>Qtde. Inicial</strong></td><td><strong>${formatarQuantidade(item.quantidade_inicial, CASAS_DECIMAIS_ESTOQUE)}</strong></td></tr>
             ${linhas}
-            <tr><td colspan="10"><strong>Qtde. Final</strong>${escaparHtml(textoAjuste)}</td><td><strong>${formatarQuantidade(item.quantidade_final)}</strong></td></tr>
+            <tr><td colspan="10"><strong>Qtde. Final</strong>${escaparHtml(textoAjuste)}</td><td><strong>${formatarQuantidade(item.quantidade_final, CASAS_DECIMAIS_ESTOQUE)}</strong></td></tr>
           </tbody>
         </table>`;
     }

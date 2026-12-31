@@ -101,10 +101,10 @@
         </p>
         <div class="barra-saldo-linha">
           <span class="saldo-info"><strong>Estoque Atual (independente do período acima):</strong> ${
-            quantidadeAtual !== null ? quantidadeAtual.toLocaleString("pt-BR") : "—"
+            quantidadeAtual !== null ? formatarQuantidade(quantidadeAtual, CASAS_DECIMAIS_ESTOQUE) : "—"
           } un.</span>
-          <span class="saldo-info"><strong>Custo Médio:</strong> ${custoMedio !== null ? formatarMoeda(custoMedio) : "—"}</span>
-          <span class="saldo-info"><strong>Valor Total em Estoque:</strong> ${valorTotal !== null ? formatarMoeda(valorTotal) : "—"}</span>
+          <span class="saldo-info"><strong>Custo Médio:</strong> ${custoMedio !== null ? formatarMoeda(custoMedio, CASAS_DECIMAIS_ESTOQUE) : "—"}</span>
+          <span class="saldo-info"><strong>Valor Total em Estoque:</strong> ${valorTotal !== null ? formatarMoeda(valorTotal, CASAS_DECIMAIS_ESTOQUE) : "—"}</span>
         </div>
         <p style="font-size: 13px; color: #556; margin-top: 10px;">
           <strong>Armazém(ns) nas movimentações do período:</strong> ${escaparHtml(armazens.length ? armazens.join(", ") : "—")}
@@ -132,9 +132,9 @@
           <td class="celula-quebra">${escaparHtml(item.nome_pessoa)}</td>
           <td>${escaparHtml(item.tipo_movimentacao)}</td>
           <td>${escaparHtml(item.lote)}</td>
-          <td style="color: ${cor}; font-weight: 600;">${quantidade.toLocaleString("pt-BR")}</td>
-          <td>${formatarMoeda(item.valor_unitario)}</td>
-          <td style="color: ${cor}; font-weight: 600;">${formatarMoeda(item.subtotal)}</td>
+          <td style="color: ${cor}; font-weight: 600;">${formatarQuantidade(quantidade, CASAS_DECIMAIS_ESTOQUE)}</td>
+          <td>${formatarMoeda(item.valor_unitario, CASAS_DECIMAIS_ESTOQUE)}</td>
+          <td style="color: ${cor}; font-weight: 600;">${formatarMoeda(item.subtotal, CASAS_DECIMAIS_ESTOQUE)}</td>
           <td>${escaparHtml(item.numero_nota)}</td>
           <td>${escaparHtml(item.serie_nota)}</td>
           <td>${escaparHtml(item.data_emissao)}</td>

@@ -170,21 +170,28 @@ function identificacaoLogada() {
   return localStorage.getItem("identificacao") || "";
 }
 
-// formata numero como moeda brasileira (R$ 1.234,56)
-function formatarMoeda(valor) {
+// telas de estoque (controle de estoque, movimentacao de estoque, consumo, movimentacoes do
+// produto) mostram quantidade e valor com 4 casas decimais - passado como "casas" nos formatadores
+// abaixo; o resto do sistema continua no padrao (2 casas no valor)
+const CASAS_DECIMAIS_ESTOQUE = 4;
+
+// formata numero como moeda brasileira (R$ 1.234,56) - "casas" fixa o numero de casas decimais
+function formatarMoeda(valor, casas = 2) {
   if (valor === null || valor === undefined || valor === "") return "";
   const numero = Number(valor);
   if (Number.isNaN(numero)) return valor;
-  return numero.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+  return numero.toLocaleString("pt-BR", { style: "currency", currency: "BRL", minimumFractionDigits: casas, maximumFractionDigits: casas });
 }
 
 // formata quantidade com separador de milhar/milhao (1.234.567) - toLocaleString ja agrupa
 // corretamente em qualquer grandeza, sem limitar a milhar como uma formatacao manual faria
-function formatarQuantidade(valor) {
+// "casas": numero fixo de casas decimais; sem ele, ate 2 casas (inteiro sai sem virgula)
+function formatarQuantidade(valor, casas = null) {
   if (valor === null || valor === undefined || valor === "") return "";
   const numero = Number(valor);
   if (Number.isNaN(numero)) return valor;
-  return numero.toLocaleString("pt-BR", { maximumFractionDigits: 2 });
+  const opcoes = casas === null ? { maximumFractionDigits: 2 } : { minimumFractionDigits: casas, maximumFractionDigits: casas };
+  return numero.toLocaleString("pt-BR", opcoes);
 }
 
 // mascara de cnpj: xx.xxx.xxx/xxxx-xx

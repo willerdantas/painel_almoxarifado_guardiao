@@ -194,8 +194,8 @@
     // tem o mesmo conjunto de badges, so trocando o prefixo do id
     function renderizarResumo(resumo, sufixo) {
       document.getElementById(`resumo${sufixo}ItensUnicos`).textContent = `Itens Únicos: ${resumo.itens_unicos ?? 0}`;
-      document.getElementById(`resumo${sufixo}QuantidadeTotal`).textContent = `Qtde. Total: ${formatarQuantidade(resumo.quantidade_total)}`;
-      document.getElementById(`resumo${sufixo}ValorTotal`).textContent = `Valor Total: ${formatarMoeda(resumo.valor_total)}`;
+      document.getElementById(`resumo${sufixo}QuantidadeTotal`).textContent = `Qtde. Total: ${formatarQuantidade(resumo.quantidade_total, CASAS_DECIMAIS_ESTOQUE)}`;
+      document.getElementById(`resumo${sufixo}ValorTotal`).textContent = `Valor Total: ${formatarMoeda(resumo.valor_total, CASAS_DECIMAIS_ESTOQUE)}`;
     }
 
     async function buscarResumoOrigem(origem, sufixo) {
@@ -238,9 +238,9 @@
           <td class="celula-quebra">${escaparHtml(item.descricao_produto)}</td>
           <td>${escaparHtml(item.lote)}</td>
           <td>${escaparHtml(item.tipo_movimentacao)}</td>
-          <td>${formatarQuantidade(item.quantidade)}</td>
-          <td>${formatarMoeda(item.valor_unitario)}</td>
-          <td>${formatarMoeda(item.valor_total)}</td>
+          <td>${formatarQuantidade(item.quantidade, CASAS_DECIMAIS_ESTOQUE)}</td>
+          <td>${formatarMoeda(item.valor_unitario, CASAS_DECIMAIS_ESTOQUE)}</td>
+          <td>${formatarMoeda(item.valor_total, CASAS_DECIMAIS_ESTOQUE)}</td>
           <td>${escaparHtml(item.data_movimentacao)}</td>
         </tr>`
         )

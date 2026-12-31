@@ -1870,18 +1870,32 @@ def api_consumo_resumo():
     return jsonify(_dados_consumo_resumo(request.args))
 
 
-def _formatar_quantidade_pdf(valor):
+def _formatar_quantidade_pdf(valor, casas=2):
     try:
         numero = float(valor)
     except (TypeError, ValueError):
         return ""
-    texto = f"{numero:,.2f}"
+    texto = f"{numero:,.{casas}f}"
     return texto.replace(",", "_").replace(".", ",").replace("_", ".")
 
 
-def _formatar_moeda_pdf(valor):
-    texto = _formatar_quantidade_pdf(valor)
+def _formatar_moeda_pdf(valor, casas=2):
+    texto = _formatar_quantidade_pdf(valor, casas)
     return f"R$ {texto}" if texto else ""
+
+
+# relatorios de estoque (posicao de estoque, movimentacao sintetica/analitica, consumo - pdf, csv
+# e planilha) mostram quantidade e valor com 4 casas decimais (custo medio vem com 4 casas do
+# banco); o resto do sistema (pagamentos, contratos, aquisicao, vencidos) continua com 2
+CASAS_DECIMAIS_ESTOQUE = 4
+
+
+def _quantidade_estoque(valor):
+    return _formatar_quantidade_pdf(valor, CASAS_DECIMAIS_ESTOQUE)
+
+
+def _moeda_estoque(valor):
+    return _formatar_moeda_pdf(valor, CASAS_DECIMAIS_ESTOQUE)
 
 
 def _truncar_descricao_pdf(texto, limite=300):
@@ -2025,7 +2039,9 @@ def _montar_pdf_relatorio(titulo, linhas_cabecalho, blocos, cards=None):
     # em linhas uma vez so (simpleSplit), em vez de Paragraph - o reportlab refaz a quebra de linha
     # do Paragraph varias vezes por celula, o que pesa em relatorio de dezenas de milhares de
     # linhas. texto simples nao interpreta marcacao (nada de <b>, nem precisa de html.escape); so
-    # vale nas linhas fora de linhas_destaque). "cards": lista
+    # vale nas linhas fora de linhas_destaque), padding_horizontal (opcional: espaco interno
+    # esquerdo/direito das celulas em pontos, padrao 6 do reportlab - relatorio com muitas colunas
+    # usa menos pra caber). "cards": lista
     # opcional de (rotulo, valor) - vira uma
     # faixa de quadros logo abaixo do cabecalho, igual aos cards da tela
     buffer = io.BytesIO()
@@ -2100,8 +2116,10 @@ def _montar_pdf_relatorio(titulo, linhas_cabecalho, blocos, cards=None):
         colunas_simples = bloco.get("colunas_simples", set())
         destaques = bloco.get("linhas_destaque", [])
         indices_destaque = {indice for indice, _tipo, _ate in destaques}
-        # largura util da celula = coluna - padding esquerdo/direito padrao da Table (6pt cada)
-        larguras_texto = [largura - 12 for largura in largura_colunas]
+        padding = bloco.get("padding_horizontal", 6)
+        estilo_padding = [("LEFTPADDING", (0, 0), (-1, -1), padding), ("RIGHTPADDING", (0, 0), (-1, -1), padding)]
+        # largura util da celula = coluna - padding esquerdo/direito
+        larguras_texto = [largura - 2 * padding for largura in largura_colunas]
 
         def celula(indice, coluna, valor):
             if coluna in colunas_simples and indice not in indices_destaque:
@@ -2120,7 +2138,7 @@ def _montar_pdf_relatorio(titulo, linhas_cabecalho, blocos, cards=None):
                 ("VALIGN", (0, 0), (-1, -1), "TOP"),
                 ("FONTSIZE", (0, 1), (-1, -1), estilo_celula.fontSize),
                 ("LEADING", (0, 1), (-1, -1), estilo_celula.leading),
-            ]
+            ] + estilo_padding
             if corpo_formatado:
                 estilo_tabela.append(("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f2f2f2")]))
             tabela.setStyle(TableStyle(estilo_tabela))
@@ -2148,7 +2166,7 @@ def _montar_pdf_relatorio(titulo, linhas_cabecalho, blocos, cards=None):
                         ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#c8cccf")),
                         ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#d7dde3")),
                         ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                    ]
+                    ] + estilo_padding
                 )
             )
             elementos.append(tabela_total)
@@ -2166,7 +2184,7 @@ def _bloco_pdf_consumo_resumo(titulo, resumo):
     # na linha "Total Geral", onde o numero somado de todos os produtos fica bem maior que o de
     # qualquer item individual
     cabecalho_tabela = ["Cód. Seplag", "Cód. Almox", "Cód. Produto", "Produto", "Descrição", "Quantidade", "Valor Total", "Dias com Saída", "Média Diária"]
-    larguras = [1.8 * cm, 1.8 * cm, 1.8 * cm, 4.8 * cm, 6.5 * cm, 2.3 * cm, 2.7 * cm, 1.9 * cm, 2.1 * cm]
+    larguras = [1.8 * cm, 1.8 * cm, 1.8 * cm, 4.8 * cm, 5.8 * cm, 2.3 * cm, 2.7 * cm, 1.9 * cm, 2.1 * cm]
     if mostrar_media_mensal:
         cabecalho_tabela.append("Média Mensal")
         larguras.append(2.1 * cm)
@@ -2179,16 +2197,16 @@ def _bloco_pdf_consumo_resumo(titulo, resumo):
             item.get("cod_produto") or "",
             item.get("nome_produto") or "",
             _truncar_descricao_pdf(item.get("descricao_produto")),
-            _formatar_quantidade_pdf(item.get("quantidade_total")),
-            _formatar_moeda_pdf(item.get("valor_total")),
+            _quantidade_estoque(item.get("quantidade_total")),
+            _moeda_estoque(item.get("valor_total")),
             item.get("dias_com_saida") or 0,
-            _formatar_quantidade_pdf(item.get("media_diaria")),
+            _quantidade_estoque(item.get("media_diaria")),
         ]
         if mostrar_media_mensal:
-            linha.append(_formatar_quantidade_pdf(item.get("media_mensal")))
+            linha.append(_quantidade_estoque(item.get("media_mensal")))
         linhas_tabela.append(linha)
 
-    linha_total = ["Total Geral", "", "", "", "", _formatar_quantidade_pdf(resumo["quantidade_total"]), _formatar_moeda_pdf(resumo["valor_total"]), "", ""]
+    linha_total = ["Total Geral", "", "", "", "", _quantidade_estoque(resumo["quantidade_total"]), _moeda_estoque(resumo["valor_total"]), "", ""]
     if mostrar_media_mensal:
         linha_total.append("")
 
@@ -2206,8 +2224,8 @@ def _linhas_resumo_pdf_consumo(resumo):
     # entre o cabecalho (filtros aplicados) e as tabelas de "Produtos do CD"/"Produtos do Hospital"
     linha = (
         f"<b>Resumo:</b> Itens Únicos: {resumo['itens_unicos']} · "
-        f"Qtde. Total: {_formatar_quantidade_pdf(resumo['quantidade_total'])} · "
-        f"Valor Total: {_formatar_moeda_pdf(resumo['valor_total'])}"
+        f"Qtde. Total: {_quantidade_estoque(resumo['quantidade_total'])} · "
+        f"Valor Total: {_moeda_estoque(resumo['valor_total'])}"
     )
     return [linha]
 
@@ -2242,7 +2260,7 @@ def _gerar_pdf_consumo_detalhado(linhas, args):
     # Quantidade/Valor Total mais largos pelo mesmo motivo do bloco de resumo: a linha
     # "Total Geral" soma tudo e pode gerar um numero bem maior que qualquer item individual
     cabecalho_tabela = ["Cód. Seplag", "Cód. Almox", "Cód. Produto", "Produto", "Descrição", "Lote", "Tipo de Movimentação", "Quantidade", "Valor Unitário", "Valor Total", "Dt. Movimentação"]
-    larguras = [1.5 * cm, 1.5 * cm, 1.5 * cm, 4.0 * cm, 5.5 * cm, 1.8 * cm, 2.6 * cm, 2.0 * cm, 1.8 * cm, 2.3 * cm, 2.0 * cm]
+    larguras = [1.5 * cm, 1.5 * cm, 1.5 * cm, 3.95 * cm, 4.9 * cm, 1.8 * cm, 2.6 * cm, 2.2 * cm, 2.25 * cm, 2.6 * cm, 2.0 * cm]
 
     linhas_tabela = []
     total_quantidade = 0.0
@@ -2259,14 +2277,14 @@ def _gerar_pdf_consumo_detalhado(linhas, args):
                 _truncar_descricao_pdf(item.get("descricao_produto")),
                 item.get("lote") or "",
                 item.get("tipo_movimentacao") or "",
-                _formatar_quantidade_pdf(item.get("quantidade")),
-                _formatar_moeda_pdf(item.get("valor_unitario")),
-                _formatar_moeda_pdf(item.get("valor_total")),
+                _quantidade_estoque(item.get("quantidade")),
+                _moeda_estoque(item.get("valor_unitario")),
+                _moeda_estoque(item.get("valor_total")),
                 item.get("data_movimentacao") or "",
             ]
         )
 
-    linha_total = ["Total Geral", "", "", "", "", "", "", _formatar_quantidade_pdf(total_quantidade), "", _formatar_moeda_pdf(total_valor), ""]
+    linha_total = ["Total Geral", "", "", "", "", "", "", _quantidade_estoque(total_quantidade), "", _moeda_estoque(total_valor), ""]
 
     titulo = "Relatório de Consumo"
     if args.get("origem") == "cd":
@@ -2432,13 +2450,13 @@ def _linhas_consumo_resumo(resumo):
             item.get("cod_produto") or "",
             item.get("nome_produto") or "",
             item.get("descricao_produto") or "",
-            _formatar_quantidade_pdf(item.get("quantidade_total")),
-            _formatar_quantidade_pdf(item.get("valor_total")),
+            _quantidade_estoque(item.get("quantidade_total")),
+            _quantidade_estoque(item.get("valor_total")),
             item.get("dias_com_saida") or 0,
-            _formatar_quantidade_pdf(item.get("media_diaria")),
+            _quantidade_estoque(item.get("media_diaria")),
         ]
         if mostrar_media_mensal:
-            linha.append(_formatar_quantidade_pdf(item.get("media_mensal")))
+            linha.append(_quantidade_estoque(item.get("media_mensal")))
         linhas.append(linha)
 
     return cabecalho, linhas
@@ -2455,9 +2473,9 @@ def _linhas_consumo_detalhado(itens):
             item.get("descricao_produto") or "",
             item.get("lote") or "",
             item.get("tipo_movimentacao") or "",
-            _formatar_quantidade_pdf(item.get("quantidade")),
-            _formatar_quantidade_pdf(item.get("valor_unitario")),
-            _formatar_quantidade_pdf(item.get("valor_total")),
+            _quantidade_estoque(item.get("quantidade")),
+            _quantidade_estoque(item.get("valor_unitario")),
+            _quantidade_estoque(item.get("valor_total")),
             item.get("data_movimentacao") or "",
         ]
         for item in itens
@@ -4019,7 +4037,8 @@ def _montar_cabecalho_pdf_estoque(args, data_posicao=None):
 
 def _bloco_pdf_estoque_posicao(titulo, produtos):
     cabecalho_tabela = ["Cód. Seplag", "Cód. Almox", "Cód. Produto", "Produto", "Descrição", "Total em Estoque", "Custo Médio", "Valor Total"]
-    larguras = [1.8 * cm, 1.8 * cm, 1.8 * cm, 6.0 * cm, 8.0 * cm, 2.2 * cm, 2.2 * cm, 2.2 * cm]
+    # numericas largas o bastante pro "Total Geral" com 4 casas (ex.: "R$ 43.179.527,9234")
+    larguras = [1.8 * cm, 1.8 * cm, 1.8 * cm, 5.9 * cm, 7.5 * cm, 2.4 * cm, 2.4 * cm, 2.8 * cm]
 
     total_estoque = 0.0
     total_valor = 0.0
@@ -4034,13 +4053,13 @@ def _bloco_pdf_estoque_posicao(titulo, produtos):
                 item.get("cod_produto") or "",
                 item.get("nome_produto") or "",
                 _truncar_descricao_pdf(item.get("descricao_produto")),
-                _formatar_quantidade_pdf(item.get("total_estoque")),
-                _formatar_moeda_pdf(item.get("custo_medio")),
-                _formatar_moeda_pdf(item.get("valor_total")),
+                _quantidade_estoque(item.get("total_estoque")),
+                _moeda_estoque(item.get("custo_medio")),
+                _moeda_estoque(item.get("valor_total")),
             ]
         )
 
-    linha_total = ["Total Geral", "", "", "", "", _formatar_quantidade_pdf(total_estoque), "", _formatar_moeda_pdf(total_valor)]
+    linha_total = ["Total Geral", "", "", "", "", _quantidade_estoque(total_estoque), "", _moeda_estoque(total_valor)]
 
     return {
         "subtitulo": titulo,
@@ -4300,21 +4319,21 @@ CABECALHO_MOVIMENTACAO = [
 ]
 
 
-def _celulas_movimentacao(item, descricao, formatar_valor=_formatar_quantidade_pdf):
-    # pdf mostra valor com "R$" (_formatar_moeda_pdf); csv/planilha so o numero
+def _celulas_movimentacao(item, descricao, formatar_valor=_quantidade_estoque):
+    # pdf mostra valor com "R$" (_moeda_estoque); csv/planilha so o numero
     return [
         item.get("cod_seplag") or "",
         item.get("cod_almox") or "",
         item.get("cod_produto") or "",
         item.get("nome_produto") or "",
         descricao,
-        _formatar_quantidade_pdf(item.get("quantidade_inicial")),
+        _quantidade_estoque(item.get("quantidade_inicial")),
         formatar_valor(item.get("valor_inicial")),
-        _formatar_quantidade_pdf(item.get("quantidade_entrada")),
+        _quantidade_estoque(item.get("quantidade_entrada")),
         formatar_valor(item.get("valor_entrada")),
-        _formatar_quantidade_pdf(item.get("quantidade_saida")),
+        _quantidade_estoque(item.get("quantidade_saida")),
         formatar_valor(item.get("valor_saida")),
-        _formatar_quantidade_pdf(item.get("quantidade_final")),
+        _quantidade_estoque(item.get("quantidade_final")),
         formatar_valor(item.get("valor_final")),
     ]
 
@@ -4324,7 +4343,7 @@ def _bloco_pdf_movimentacao(titulo, itens):
     # relatorios (com 120 caracteres cada linha ficava com ~10 linhas de altura) - a descricao
     # inteira continua no csv/planilha
     linhas = [
-        _celulas_movimentacao(item, _truncar_descricao_pdf(item.get("descricao_produto"), 70), _formatar_moeda_pdf)
+        _celulas_movimentacao(item, _truncar_descricao_pdf(item.get("descricao_produto"), 70), _moeda_estoque)
         for item in itens
     ]
     totais = _totais_movimentacao(itens)
@@ -4332,19 +4351,20 @@ def _bloco_pdf_movimentacao(titulo, itens):
         "subtitulo": titulo,
         "cabecalho_tabela": CABECALHO_MOVIMENTACAO,
         "linhas_tabela": linhas,
-        # colunas de quantidade/valor largas o bastante pra linha "Total Geral" (soma de todos os
-        # produtos, ex.: "R$ 46.702.696,27") nao estourar a celula
-        "largura_colunas": [1.3 * cm, 1.3 * cm, 1.3 * cm, 2.8 * cm, 2.8 * cm] + [1.9 * cm, 2.5 * cm] * 4,
+        # 13 colunas: espaco interno menor (3pt em vez de 6) e colunas de quantidade/valor largas o
+        # bastante pra linha "Total Geral" com 4 casas (ex.: "R$ -20.776.800,0000") nao estourar
+        "largura_colunas": [1.15 * cm, 1.15 * cm, 1.4 * cm, 2.4 * cm, 2.4 * cm] + [2.1 * cm, 2.55 * cm] * 4,
+        "padding_horizontal": 3,
         "linha_total": [
             "Total Geral", "", "", "", "",
-            _formatar_quantidade_pdf(totais["quantidade_inicial"]),
-            _formatar_moeda_pdf(totais["valor_inicial"]),
-            _formatar_quantidade_pdf(totais["quantidade_entrada"]),
-            _formatar_moeda_pdf(totais["valor_entrada"]),
-            _formatar_quantidade_pdf(totais["quantidade_saida"]),
-            _formatar_moeda_pdf(totais["valor_saida"]),
-            _formatar_quantidade_pdf(totais["quantidade_final"]),
-            _formatar_moeda_pdf(totais["valor_final"]),
+            _quantidade_estoque(totais["quantidade_inicial"]),
+            _moeda_estoque(totais["valor_inicial"]),
+            _quantidade_estoque(totais["quantidade_entrada"]),
+            _moeda_estoque(totais["valor_entrada"]),
+            _quantidade_estoque(totais["quantidade_saida"]),
+            _moeda_estoque(totais["valor_saida"]),
+            _quantidade_estoque(totais["quantidade_final"]),
+            _moeda_estoque(totais["valor_final"]),
         ],
     }
 
@@ -4556,7 +4576,7 @@ def api_movimentacao_estoque_item():
 CABECALHO_MOVIMENTO_ANALITICO = ["Data", "Tipo de Movimentação", "Documento", "Origem/Destino", "Armazém", "Lote", "Qtde. Entrada", "Qtde. Saída", "Custo Unit.", "Valor", "Saldo"]
 
 
-def _celulas_movimento_analitico(movimento, formatar_valor=_formatar_quantidade_pdf):
+def _celulas_movimento_analitico(movimento, formatar_valor=_quantidade_estoque):
     entrada = movimento["tipo"] == "E"
     return [
         movimento.get("data_movimentacao") or "",
@@ -4565,11 +4585,11 @@ def _celulas_movimento_analitico(movimento, formatar_valor=_formatar_quantidade_
         movimento.get("origem_destino") or "",
         movimento.get("armazem") or "",
         movimento.get("lote") or "",
-        _formatar_quantidade_pdf(movimento.get("quantidade")) if entrada else "",
-        "" if entrada else _formatar_quantidade_pdf(movimento.get("quantidade")),
+        _quantidade_estoque(movimento.get("quantidade")) if entrada else "",
+        "" if entrada else _quantidade_estoque(movimento.get("quantidade")),
         formatar_valor(movimento.get("custounitario")),
         formatar_valor(movimento.get("valor")),
-        _formatar_quantidade_pdf(movimento.get("saldo")),
+        _quantidade_estoque(movimento.get("saldo")),
     ]
 
 
@@ -4590,37 +4610,37 @@ def _bloco_pdf_movimentacao_analitica(titulo, produtos):
         linhas.append([
             f"<b>{produto['cod_produto']} - {html.escape(produto.get('nome_produto') or '')}</b>"
             f"{' · ' + html.escape(codigos) if codigos else ''} · "
-            f"Qtde. Inicial: {_formatar_quantidade_pdf(produto['quantidade_inicial'])} · "
-            f"Valor Inicial: {_formatar_moeda_pdf(produto['valor_inicial'])}"
+            f"Qtde. Inicial: {_quantidade_estoque(produto['quantidade_inicial'])} · "
+            f"Valor Inicial: {_moeda_estoque(produto['valor_inicial'])}"
         ] + vazias)
         for movimento in produto["movimentos"]:
-            linhas.append(_celulas_movimento_analitico(movimento, _formatar_moeda_pdf))
+            linhas.append(_celulas_movimento_analitico(movimento, _moeda_estoque))
         # qtde final eh a posicao real no fim do periodo; quando difere do saldo corrido, a
         # diferenca veio de inventario/ajuste (nao passa por entrada nem saida) - fica explicito
         saldo_corrido = produto["movimentos"][-1]["saldo"]
         ajuste = float(produto["quantidade_final"] or 0) - saldo_corrido
-        texto_ajuste = f" (ajuste de inventário: {_formatar_quantidade_pdf(ajuste)})" if abs(ajuste) > 0.001 else ""
+        texto_ajuste = f" (ajuste de inventário: {_quantidade_estoque(ajuste)})" if abs(ajuste) > 0.001 else ""
         destaques.append((len(linhas), "subtotal", 5))
         linhas.append([
-            f"<b>Total do produto</b> · Valor Entrada: {_formatar_moeda_pdf(produto['valor_entrada'])} · "
-            f"Valor Saída: {_formatar_moeda_pdf(produto['valor_saida'])} · "
-            f"Qtde. Final: {_formatar_quantidade_pdf(produto['quantidade_final'])}{texto_ajuste} · "
-            f"Valor Final: {_formatar_moeda_pdf(produto['valor_final'])}",
+            f"<b>Total do produto</b> · Valor Entrada: {_moeda_estoque(produto['valor_entrada'])} · "
+            f"Valor Saída: {_moeda_estoque(produto['valor_saida'])} · "
+            f"Qtde. Final: {_quantidade_estoque(produto['quantidade_final'])}{texto_ajuste} · "
+            f"Valor Final: {_moeda_estoque(produto['valor_final'])}",
             "", "", "", "", "",
-            _formatar_quantidade_pdf(produto["quantidade_entrada"]),
-            _formatar_quantidade_pdf(produto["quantidade_saida"]),
+            _quantidade_estoque(produto["quantidade_entrada"]),
+            _quantidade_estoque(produto["quantidade_saida"]),
             "", "",
-            _formatar_quantidade_pdf(saldo_corrido),
+            _quantidade_estoque(saldo_corrido),
         ])
 
     totais = _totais_movimentacao(produtos)
     destaques.append((len(linhas), "subtotal", 5))
     linhas.append([
-        f"<b>Total Geral</b> · {len(produtos)} itens · Valor Entrada: {_formatar_moeda_pdf(totais['valor_entrada'])} · "
-        f"Valor Saída: {_formatar_moeda_pdf(totais['valor_saida'])} · Valor Final: {_formatar_moeda_pdf(totais['valor_final'])}",
+        f"<b>Total Geral</b> · {len(produtos)} itens · Valor Entrada: {_moeda_estoque(totais['valor_entrada'])} · "
+        f"Valor Saída: {_moeda_estoque(totais['valor_saida'])} · Valor Final: {_moeda_estoque(totais['valor_final'])}",
         "", "", "", "", "",
-        _formatar_quantidade_pdf(totais["quantidade_entrada"]),
-        _formatar_quantidade_pdf(totais["quantidade_saida"]),
+        _quantidade_estoque(totais["quantidade_entrada"]),
+        _quantidade_estoque(totais["quantidade_saida"]),
         "", "", "",
     ])
 
@@ -4628,7 +4648,8 @@ def _bloco_pdf_movimentacao_analitica(titulo, produtos):
         "subtitulo": titulo,
         "cabecalho_tabela": CABECALHO_MOVIMENTO_ANALITICO,
         "linhas_tabela": linhas,
-        "largura_colunas": [2.0 * cm, 3.6 * cm, 2.4 * cm, 4.0 * cm, 3.6 * cm, 2.0 * cm, 1.8 * cm, 1.8 * cm, 1.9 * cm, 2.2 * cm, 1.8 * cm],
+        # numericas largas o bastante pra 4 casas (custo/valor por movimento e os totais por produto)
+        "largura_colunas": [2.0 * cm, 3.3 * cm, 2.0 * cm, 3.3 * cm, 3.0 * cm, 1.8 * cm, 2.3 * cm, 2.3 * cm, 2.2 * cm, 2.5 * cm, 2.0 * cm],
         "linhas_destaque": destaques,
         "colunas_simples": COLUNAS_SIMPLES_PDF_ANALITICO,
     }
